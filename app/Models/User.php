@@ -200,8 +200,8 @@ class User extends Authenticatable implements FilamentUser
 
     /**
      * No account outlives the last working day. Documents owed after that date — the
-     * relieving letter, the settlement statement, the Form 16 — reach the person on
-     * signed links sent to their personal address, which needs no login.
+     * relieving letter, the settlement statement, the yearly salary tax certificate — reach
+     * the person on signed links sent to their personal address, which needs no login.
      */
     public function canAccessPanel(Panel $panel): bool
     {

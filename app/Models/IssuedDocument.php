@@ -15,7 +15,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * to remove the row. Only the answer is written later, once. A wording edited next year never touches a letter already given,
  * because nothing draws an issued letter again.
  *
- * No factory: the only way a row should come to exist is a letter being drawn and stored.
+ * No factory: the only way a row should come to exist is a letter being drawn and stored, or
+ * payroll's certificate uploaded.
  */
 #[Fillable(['case_id', 'kind', 'disk', 'path', 'sha256', 'issued_by'])]
 class IssuedDocument extends Model
@@ -31,6 +32,12 @@ class IssuedDocument extends Model
     /** Drawn by our own page from the exit's settlement lines, never from a client's wording. */
     public const SettlementStatement = 'settlement_statement';
 
+    /**
+     * Payroll's certificate, uploaded onto a closed exit and kept byte for byte (step 5, P15):
+     * only the official channel can produce it (finding 21), so it is never drawn here.
+     */
+    public const TaxCertificate = 'tax_certificate';
+
     /** Each answer the recipient may give, as their button reads and as the answer reads after. */
     public const Answers = [
         'received' => ['Received', 'Received'],
@@ -42,12 +49,14 @@ class IssuedDocument extends Model
      * Each kind as a person reads it, the question the exit's page asks before showing it
      * (P7), and the answers its recipient may give (P9): a letter opens for whoever may see
      * the person and is only received; the statement opens only for whoever may see the
-     * money on it, and is accepted or refused.
+     * money on it, and is accepted or refused; the tax certificate opens only for whoever may
+     * also read tax numbers (P17), and is only received.
      */
     private const Kinds = [
         self::RelievingLetter => ['Relieving letter', 'view', ['received']],
         self::ExperienceLetter => ['Experience letter', 'view', ['received']],
         self::SettlementStatement => ['Settlement statement', 'viewSettlement', ['accepted', 'refused']],
+        self::TaxCertificate => ['Yearly salary tax certificate', 'viewTaxCertificate', ['received']],
     ];
 
     /**
@@ -81,10 +90,15 @@ class IssuedDocument extends Model
         return self::nameOf($this->kind);
     }
 
-    /** The case policy's question that opens this document. */
+    /** The case policy's question that opens a document of this kind. */
+    public static function openedByOf(string $kind): string
+    {
+        return self::Kinds[$kind][1];
+    }
+
     public function openedBy(): string
     {
-        return self::Kinds[$this->kind][1];
+        return self::openedByOf($this->kind);
     }
 
     /**

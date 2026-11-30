@@ -137,6 +137,16 @@ final class Permission
     public const ViewSettlement = 'view_settlement';
 
     /**
+     * Issuing a document to a leaver once their exit has closed: the yearly salary tax
+     * certificate payroll produced, or a letter drawn again.
+     *
+     * Apart from {@see ChangeExit} (Ankit, 27 November 2026, P16): payroll often sits in
+     * finance, which should not gain the power to withdraw an exit to send a certificate.
+     * Asked over the department the exit pinned, like reading it.
+     */
+    public const IssueAfterClose = 'issue_after_close';
+
+    /**
      * Rewording the messages this product sends on the client's behalf.
      *
      * Apart from {@see ManageSettings} even though both change what happens on every case
@@ -233,6 +243,10 @@ final class Permission
                     self::ViewSettlement => [
                         'label' => "See the money on somebody's exit",
                         'description' => 'The Settlement section on the exit\'s own page: every amount a clearance has claimed from the person leaving or owes them, the reason typed for each, who filed it, and the net of claims. Kept apart from seeing the person, so a department clearing an exit can open its page without reading the money. Raising an exit does not give it. Only on exits in the parts of the company their own grant covers.',
+                    ],
+                    self::IssueAfterClose => [
+                        'label' => 'Issue a document to a leaver after their exit has closed',
+                        'description' => 'Done from the exit\'s own page: the yearly salary tax certificate payroll produced, uploaded as a PDF, or a relieving or experience letter drawn again from your wording as it is now. The leaver is emailed a fresh link to it at their personal address. Only documents they may open themselves, never on their own exit, and only on exits in the parts of the company their own grant covers.',
                     ],
                     self::ViewStatutoryId => [
                         'label' => "Read somebody's tax and bank numbers",

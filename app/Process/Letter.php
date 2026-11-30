@@ -237,8 +237,16 @@ final class Letter
      */
     public function issue(ProcessCase $case, string $kind, string $page, User $by): IssuedDocument
     {
-        $pdf = $this->pdf($page);
+        return $this->store($case, $kind, $this->pdf($page), $by);
+    }
 
+    /**
+     * Put a PDF on the documents disk exactly as given and record it with its SHA-256: one
+     * drawn here, or payroll's certificate as uploaded, whose digital signature stays valid
+     * only byte for byte (step 5, P21).
+     */
+    public function store(ProcessCase $case, string $kind, string $pdf, User $by): IssuedDocument
+    {
         $disk = (string) config('startx.documents_disk');
         $path = 'issued-documents/'.$case->tenant_id.'/'.Str::random(40).'.pdf';
 

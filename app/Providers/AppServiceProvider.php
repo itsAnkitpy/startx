@@ -59,8 +59,8 @@ class AppServiceProvider extends ServiceProvider
         // request, which is exactly what an exit on a last working day should do.
         //
         // What a leaver is still owed after that date — the relieving letter, the
-        // settlement statement, the Form 16, a disputed settlement line — travels on
-        // signed links to a personal address and needs no account at all.
+        // settlement statement, the yearly salary tax certificate, a disputed settlement
+        // line — travels on signed links to a personal address and needs no account at all.
         // Named model rather than every table this driver serves: a last working day is
         // something a client's employee has, and SummerHill's own accounts are not
         // employed by any client. Left unnamed, this asked a table with no such column

@@ -47,6 +47,7 @@ class StarterRoles
                     Permission::ChangeExit,
                     Permission::OverrideHold,
                     Permission::ViewSettlement,
+                    Permission::IssueAfterClose,
                     Permission::ViewOrgUnit,
                     Permission::ViewRole,
                 ],

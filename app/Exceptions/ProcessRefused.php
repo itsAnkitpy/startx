@@ -664,7 +664,7 @@ class ProcessRefused extends RuntimeException
     /** A drawn document the documents disk would not take, so nothing was issued. */
     public static function aDocumentCouldNotBeStored(string $document): self
     {
-        return new self("The {$document} could not be stored, so no letter was issued. Try again in a few minutes.");
+        return new self("The {$document} could not be stored, so nothing was issued. Try again in a few minutes.");
     }
 
     /**
@@ -776,6 +776,31 @@ class ProcessRefused extends RuntimeException
     public static function aFreshLinkAlreadyWentToday(string $about): self
     {
         return new self("A fresh link already went to {$about} today. You can send another tomorrow.");
+    }
+
+    /**
+     * A document issued from the exit's page while it is still open, before its last working
+     * day, once withdrawn, or once somebody at the company turned it down (step 5, P16).
+     */
+    public static function onlyOnceTheyHaveLeft(string $about): self
+    {
+        return new self("A document can be issued here only once {$about} has left: the exit closed and its last working day come. A withdrawn exit, or one turned down, takes none.");
+    }
+
+    /**
+     * A document this person may not issue on this exit: not theirs to issue, not one issued
+     * after the exit (the statement's figures were fixed when it closed), or not one they may
+     * open themselves.
+     */
+    public static function notADocumentYouMayIssue(string $about): self
+    {
+        return new self("You cannot issue that document to {$about}.");
+    }
+
+    /** An upload that is not a PDF by its own bytes, or larger than a step's document may be (P21). */
+    public static function theCertificateIsNotAPdf(int $megabytes): self
+    {
+        return new self("The certificate needs to be the PDF payroll produced, at most {$megabytes} MB.");
     }
 
     /** HR sending a link when nothing on it is waiting for an answer, from a page left open. */

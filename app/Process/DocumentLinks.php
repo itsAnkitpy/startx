@@ -6,6 +6,7 @@ use App\Exceptions\ProcessRefused;
 use App\Models\CaseEvent;
 use App\Models\DocumentLink;
 use App\Models\IssuedDocument;
+use App\Models\LetterSetup;
 use App\Models\NotificationDelivery;
 use App\Models\ProcessCase;
 use App\Models\User;
@@ -13,6 +14,7 @@ use App\Notifications\Sender;
 use App\Notifications\TemplateCatalogue;
 use App\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
+use finfo;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -30,6 +32,9 @@ use Illuminate\Support\Str;
  * the exit. It goes into the exit's history, and whoever issued the document is told of a
  * refusal and of the last answer.
  *
+ * A document issued after the exit has closed (step 5) is issued here too, since what it
+ * needs next is this link.
+ *
  * ponytail: the link's email is retried in the words on its row, so a retry after a fresh
  * link has gone out carries the dead one, which offers a fresh one in turn.
  */
@@ -45,15 +50,28 @@ final class DocumentLinks
 
     public const AnsweredEvent = 'document_answered';
 
+    public const IssuedEvent = 'document_issued';
+
+    /**
+     * What may be issued once the exit has closed (P15): payroll's certificate, or a letter
+     * drawn again. Never the statement, whose figures were fixed when the exit closed.
+     */
+    public const IssuedAfterClose = [
+        IssuedDocument::TaxCertificate,
+        IssuedDocument::RelievingLetter,
+        IssuedDocument::ExperienceLetter,
+    ];
+
     /**
      * Send the leaver a fresh link to her documents, replacing any she holds, and hand back
      * its address.
      *
      * @param  User|null  $by  whoever pressed the button on the exit's page, where a person sent it
+     * @param  IssuedDocument|null  $naming  the one document the email names, where one was just issued; else every one
      */
-    public function send(ProcessCase $case, ?User $by = null): string
+    public function send(ProcessCase $case, ?User $by = null, ?IssuedDocument $naming = null): string
     {
-        return DB::transaction(function () use ($case, $by): string {
+        return DB::transaction(function () use ($case, $by, $naming): string {
             // The exit's own row first, as every write on it takes, so two presses in the same
             // second cannot both leave a live link.
             ProcessCase::query()->whereKey($case->getKey())->lockForUpdate()->first();
@@ -79,7 +97,8 @@ final class DocumentLinks
                 'expires_at' => now()->addHours(StepLink::LastsHours),
             ]);
 
-            $documents = $case->issuedDocuments()->get();
+            // Her page lists every one either way.
+            $documents = $naming === null ? $case->issuedDocuments()->get() : collect([$naming]);
 
             // Where it went is in full, as for a step's link: the record a tribunal reads.
             CaseEvent::create([
@@ -154,6 +173,94 @@ final class DocumentLinks
         }
 
         $this->send($case, $by);
+    }
+
+    /**
+     * Issue one document on an exit that has closed (step 5): payroll's certificate stored
+     * exactly as uploaded, or a letter drawn again from the company's wording as it is now,
+     * beside the first. No step and no reopen. Then a fresh link naming only it (P18).
+     *
+     * Recorded in the issuer's name, as an event the exit's list of changes does not read
+     * (P20). The link is sent with nobody's name on it, so it is not a chase and leaves HR's
+     * once-a-day fresh link alone.
+     *
+     * @param  string|null  $upload  the certificate's bytes as uploaded
+     */
+    public function issueAfterClose(ProcessCase $case, string $kind, ?string $upload, User $by): IssuedDocument
+    {
+        $about = $case->subject?->name ?? 'the person this case is about';
+
+        if (! self::theyLeftBy($case)) {
+            throw ProcessRefused::onlyOnceTheyHaveLeft($about);
+        }
+
+        if (! in_array($kind, self::IssuedAfterClose, true)
+            || $by->cannot('issueAfterClose', $case)
+            || $by->cannot(IssuedDocument::openedByOf($kind), $case)) {
+            throw ProcessRefused::notADocumentYouMayIssue($about);
+        }
+
+        // Before anything is stored, as at the letters step.
+        if (trim((string) $case->subject->personal_email) === '') {
+            throw ProcessRefused::thereIsNowhereToSendTheirDocuments($about);
+        }
+
+        // Read from the bytes, never the name, as every file this product takes is.
+        if ($kind === IssuedDocument::TaxCertificate
+            && (strlen((string) $upload) > StepForm::DocumentKilobytes * 1024
+                || (new finfo(FILEINFO_MIME_TYPE))->buffer((string) $upload) !== 'application/pdf')) {
+            throw ProcessRefused::theCertificateIsNotAPdf(intdiv(StepForm::DocumentKilobytes, 1024));
+        }
+
+        $document = DB::transaction(function () use ($case, $kind, $upload, $by): IssuedDocument {
+            // The exit's own row first, as every write on it takes, so an answer given in the
+            // same instant counts this document as still waiting.
+            ProcessCase::query()->whereKey($case->getKey())->lockForUpdate()->first();
+
+            $letter = new Letter;
+
+            // The letters' pictures read only for a letter, so one that cannot be read never
+            // stops a certificate.
+            $document = $kind === IssuedDocument::TaxCertificate
+                ? $letter->store($case, $kind, (string) $upload, $by)
+                : $letter->issue($case, $kind, $letter->page(
+                    $letter->tokensFor($case),
+                    LetterSetup::current()->wordingOf($kind),
+                    LetterSetup::current()->around(),
+                ), $by);
+
+            CaseEvent::create([
+                'case_id' => $case->getKey(),
+                'actor_id' => $by->getKey(),
+                'type' => self::IssuedEvent,
+                'payload' => ['document' => $kind, 'issued_document_id' => $document->getKey()],
+            ]);
+
+            return $document;
+        });
+
+        $this->send($case, naming: $document);
+
+        return $document;
+    }
+
+    /**
+     * Whether the leaver has left by this exit, so it may take a document after closing:
+     * closed, its last working day come, and not turned down by somebody at the company,
+     * whose letters would go to a person still working there. One the leaver turned down from
+     * their own link still counts, as it does for switching off their sign-in
+     * ({@see CaseEngine::exitsThatMayOweASwitchOff()}), but only from that day, as the letters
+     * step is (P12): a final letter is never given before it (finding 24).
+     */
+    public static function theyLeftBy(ProcessCase $case): bool
+    {
+        return $case->state === ProcessCase::Closed
+            && $case->lastWorkingDayStillAhead() === null
+            && $case->events()
+                ->where('type', 'case_closed')
+                ->where('payload->because', 'rejected')
+                ->whereNotNull('actor_id')
+                ->doesntExist();
     }
 
     /**
@@ -274,9 +381,10 @@ final class DocumentLinks
     }
 
     /**
-     * Tell whoever issued the document of the last answer, which names every one, or else of
-     * a refusal: one email, never both for one press. Not whoever raised the exit, who can be
-     * the leaver herself. Sent once the answer is saved, never from inside the write.
+     * Tell whoever issued the document of the last answer, which names every one they may
+     * open, or else of a refusal: one email, never both for one press. Not whoever raised the
+     * exit, who can be the leaver herself. Sent once the answer is saved, never from inside
+     * the write.
      */
     private function tellWhoeverIssuedIt(ProcessCase $case, IssuedDocument $document, string $about): void
     {
@@ -285,9 +393,18 @@ final class DocumentLinks
         $timezone = $issuer->timezone ?? $case->tenant->timezone;
 
         if ($every->every(fn (IssuedDocument $each): bool => $each->answer !== null)) {
+            // Only what they may open: since step 5 a letter can be issued again by somebody
+            // who may not see the statement or the tax certificate.
+            $theyMayOpen = $every->filter(fn (IssuedDocument $each): bool => $issuer->can($each->openedBy(), $case));
+
+            // None at all, such as after they left HR, is nothing to tell them.
+            if ($theyMayOpen->isEmpty()) {
+                return;
+            }
+
             DB::afterCommit(fn (): mixed => (new Sender)->send($case, TemplateCatalogue::DocumentsAnsweredIssuer, $issuer, [
                 'document.answered_by' => $about,
-                'documents.answers' => $every
+                'documents.answers' => $theyMayOpen
                     ->map(fn (IssuedDocument $each): string => $each->name().': '.lcfirst((string) $each->answerReads($timezone))
                         .($each->reason === null ? '' : '. The reason given was: '.$each->reason))
                     ->join("\n"),

@@ -14,10 +14,12 @@ use App\Process\AvailableSteps;
 use App\Process\CaseEngine;
 use App\Process\CaseHistory;
 use App\Process\DocumentLinks;
+use App\Process\StepForm;
 use Carbon\CarbonImmutable;
 use Carbon\Exceptions\InvalidFormatException;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
@@ -26,12 +28,14 @@ use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Facades\FilamentTimezone;
+use Illuminate\Support\Arr;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 
 /**
- * One case, with the whole story of it underneath — and, on somebody's exit, the five
+ * One case, with the whole story of it underneath — and, on somebody's exit, the six
  * things that can be done to it from this screen: change its last working day, withdraw
- * it, override a clearance on hold, hand over their work, and send the leaver a fresh link
- * to their documents.
+ * it, override a clearance on hold, hand over their work, send the leaver a fresh link
+ * to their documents, and issue them a document once it has closed.
  */
 class ViewCase extends ViewRecord
 {
@@ -50,6 +54,7 @@ class ViewCase extends ViewRecord
         return [
             $this->chase(),
             $this->sendAFreshLink(),
+            $this->issueADocument(),
             $this->changeLastWorkingDay(),
             $this->withdraw(),
             $this->overrideAHold(),
@@ -438,6 +443,112 @@ class ViewCase extends ViewRecord
                     ->body('How it went shows below under what we sent.')
                     ->send();
             });
+    }
+
+    /**
+     * Issue a document to the leaver once the exit has closed (module 09 step 5): the yearly
+     * salary tax certificate payroll produced, or a letter drawn again. It goes to them at once
+     * with a fresh link naming only it.
+     *
+     * The dialog names the leaver with their employee code before anything is sent (P23): an
+     * issued document can never be taken back, so a certificate put on the wrong exit stays.
+     */
+    private function issueADocument(): Action
+    {
+        return Action::make('issueADocument')
+            ->label('Issue a document')
+            ->icon('heroicon-o-document-plus')
+            ->color('gray')
+            ->visible(fn (): bool => $this->documentsTheyMayIssue() !== [])
+            ->modalHeading(fn (): string => 'Issue a document to '.$this->leaver()?->name)
+            ->modalDescription(fn (): string => 'For '.$this->leaver()?->name
+                .', employee code '.($this->theCase()->subjectEmploymentRecord?->employee_code ?? 'not recorded')
+                .'. Check it is the right person: a document once issued cannot be taken back. '
+                .'It goes to their personal email address straight away, with a fresh link that names only this document.')
+            ->modalSubmitActionLabel('Issue it')
+            ->schema([
+                Select::make('kind')
+                    ->label('Which document')
+                    ->options(fn (): array => $this->documentsTheyMayIssue())
+                    ->native(false)
+                    ->required()
+                    ->live()
+                    ->validationMessages([
+                        'required' => 'Choose which document to issue.',
+                    ]),
+
+                FileUpload::make('certificate')
+                    ->label('The certificate, as payroll produced it')
+                    ->helperText('A PDF, at most 20 MB. It is kept exactly as uploaded, so a digital signature on it stays valid.')
+                    ->storeFiles(false)
+                    ->acceptedFileTypes(['application/pdf'])
+                    ->maxSize(StepForm::DocumentKilobytes)
+                    ->required()
+                    ->visible(fn (Get $get): bool => $get('kind') === IssuedDocument::TaxCertificate)
+                    ->validationMessages([
+                        'required' => 'Choose the certificate to upload.',
+                        'mimetypes' => 'This needs to be a PDF.',
+                        'max' => 'This file is larger than 20 MB.',
+                    ]),
+
+                Text::make('Drawn from your company\'s wording as it is now, dated today. Any issued before stays on the exit beside it.')
+                    ->key('drawnAgain')
+                    ->visible(fn (Get $get): bool => in_array($get('kind'), [IssuedDocument::RelievingLetter, IssuedDocument::ExperienceLetter], true)),
+            ])
+            ->action(function (array $data, Action $action): void {
+                $case = $this->theCase();
+                $upload = Arr::first(Arr::wrap($data['certificate'] ?? null));
+
+                try {
+                    $issued = (new DocumentLinks)->issueAfterClose(
+                        $case,
+                        (string) $data['kind'],
+                        $upload instanceof TemporaryUploadedFile ? (string) $upload->get() : null,
+                        auth()->user(),
+                    );
+                } catch (ProcessRefused $refused) {
+                    Notification::make()
+                        ->danger()
+                        ->title('Nothing was issued')
+                        ->body($refused->getMessage())
+                        ->send();
+
+                    $action->halt();
+
+                    return;
+                }
+
+                // The documents and what was sent below were read before this one existed.
+                $case->unsetRelation('issuedDocuments');
+                $case->unsetRelation('messagesSent');
+
+                Notification::make()
+                    ->success()
+                    ->title('The '.strtolower($issued->name()).' is on its way to '.$case->subject?->name)
+                    ->body('A fresh link went to their personal email address. How it went shows below under what we sent.')
+                    ->send();
+            });
+    }
+
+    /**
+     * Each document this person may issue here, by name: only once the leaver has left by the
+     * exit, never one withdrawn or turned down, and only what they may open themselves (P16).
+     *
+     * @return array<string, string>
+     */
+    private function documentsTheyMayIssue(): array
+    {
+        $case = $this->theCase();
+        $person = auth()->user();
+
+        if (! $person instanceof User || $person->cannot('issueAfterClose', $case) || ! DocumentLinks::theyLeftBy($case)) {
+            return [];
+        }
+
+        return collect(DocumentLinks::IssuedAfterClose)
+            ->filter(fn (string $kind): bool => $person->can(IssuedDocument::openedByOf($kind), $case))
+            ->mapWithKeys(fn (string $kind): array => [$kind => IssuedDocument::nameOf($kind)])
+            ->all();
     }
 
     /** Private, as every question this page asks: a public method is one the browser may call. */

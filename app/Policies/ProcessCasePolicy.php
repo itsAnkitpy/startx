@@ -4,6 +4,7 @@ namespace App\Policies;
 
 use App\Authorization\Permission;
 use App\Authorization\PermissionResolver;
+use App\Models\EmployeeStatutoryId;
 use App\Models\OrgUnit;
 use App\Models\ProcessCase;
 use App\Models\User;
@@ -139,6 +140,39 @@ class ProcessCasePolicy
         return $this->permissions->allows(
             $user,
             Permission::ViewSettlement,
+            $unit === null ? null : OrgUnit::query()->find($unit),
+        );
+    }
+
+    /**
+     * Opening the yearly salary tax certificate issued on an exit (module 09 step 5, P17): it
+     * carries the leaver's salary and PAN, so only whoever may see the money on the exit
+     * **and** read the leaver's tax and bank numbers, each asked as it is asked elsewhere.
+     */
+    public function viewTaxCertificate(User $user, ProcessCase $case): bool
+    {
+        return $this->viewSettlement($user, $case)
+            && EmployeeStatutoryId::mayBeReadBy($user, $case->subject);
+    }
+
+    /**
+     * Issuing a document to the leaver once the exit has closed (module 09 step 5, P16).
+     *
+     * Over the department the case pinned, like {@see changeExit()}, and never on a case
+     * about themselves. Whether the exit has closed, and whether they may open what they
+     * issue, are asked where it is issued.
+     */
+    public function issueAfterClose(User $user, ProcessCase $case): bool
+    {
+        if ($case->subject_user_id === null || (int) $case->subject_user_id === (int) $user->getKey()) {
+            return false;
+        }
+
+        $unit = $case->subjectEmploymentRecord?->org_unit_id;
+
+        return $this->permissions->allows(
+            $user,
+            Permission::IssueAfterClose,
             $unit === null ? null : OrgUnit::query()->find($unit),
         );
     }
