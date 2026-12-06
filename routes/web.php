@@ -48,7 +48,8 @@ Route::post('sign-in', function (Request $request) {
 | The one way into this product for somebody who has no account: a candidate, or a leaver
 | whose sign-in has already been switched off. The token in the address is the whole
 | permission — there is no session, no queue and no resolved set behind an external step —
-| and it is checked again on the server every time one of these three is asked for.
+| and it is checked again on the server every time one of these is asked for, and on every
+| request the form on the page makes to Livewire's own address.
 |
 | Outside the panel and outside every sign-in, because the person opening it cannot sign
 | in. Still inside the client company's own subdomain, so the wall that scopes every query
@@ -59,7 +60,6 @@ Route::post('sign-in', function (Request $request) {
 | flood somebody's inbox if it is left open.
 */
 Route::get('step/{token}', [StepLinkController::class, 'show'])->name('step-link');
-Route::post('step/{token}', [StepLinkController::class, 'submit'])->name('step-link.submit');
 Route::post('step/{token}/again', [StepLinkController::class, 'again'])
     ->middleware('throttle:5,60')
     ->name('step-link.again');

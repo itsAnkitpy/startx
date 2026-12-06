@@ -12,9 +12,9 @@ use Illuminate\Support\Facades\Validator;
  * What a screen needs in order to draw a step's own form and check what was typed into
  * it.
  *
- * Two screens do this now — the queue, where a step is decided, and the screen a request
- * is raised from, where a case's first step is answered before the case exists — and a
- * third arrives with the send-back box. The three pieces here were all written on the
+ * Three screens do this — the queue, where a step is decided, the screen a request is
+ * raised from, where a case's first step is answered before the case exists, and the page
+ * a link opens for somebody with no account. The three pieces here were all written on the
  * queue screen first; they are here rather than copied because a second copy of "which
  * questions is this step asking, and what is wrong with the answers" is exactly how a
  * screen ends up demanding something the engine does not, or letting through something
@@ -36,9 +36,14 @@ trait DrawsAStepsForm
      *
      * Read by the question partial for every list a client's form can draw.
      *
+     * Not public, nor is the one below: Livewire lets the browser call any public method
+     * and hands back what it returns, so whoever holds a link could ask for the company's
+     * list of employees by naming any question that offers one. The partial still reads
+     * both, because Livewire draws a page as the component itself.
+     *
      * @return array<int, string>
      */
-    public function optionsFor(FormField $field): array
+    protected function optionsFor(FormField $field): array
     {
         return (new StepForm)->optionsFor($field);
     }
@@ -52,7 +57,7 @@ trait DrawsAStepsForm
      * attached either way, which is what tells a chosen file apart from none once the
      * page redraws.
      */
-    public function attachedTo(string $path): ?string
+    protected function attachedTo(string $path): ?string
     {
         $chosen = data_get($this, $path);
 

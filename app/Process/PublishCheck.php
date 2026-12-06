@@ -245,7 +245,40 @@ final readonly class PublishCheck
                 .'by a newer version. Point the step at the version that is live.'],
         };
 
-        return array_merge($problems, $this->problemsWithWhenItAsksThem($step, $form));
+        return array_merge(
+            $problems,
+            $this->problemsWithWhatALinkWouldList($step, $form),
+            $this->problemsWithWhenItAsksThem($step, $form),
+        );
+    }
+
+    /**
+     * A question that would show the company's own lists to somebody with no account.
+     *
+     * Rakesh, asked through his link who he handed over to, would be shown everybody who
+     * works at Meridian — and so would anybody his email was forwarded to.
+     *
+     * @return list<string>
+     */
+    private function problemsWithWhatALinkWouldList(ProcessStep $step, FormDefinition $form): array
+    {
+        if ($step->participant_kind !== 'external') {
+            return [];
+        }
+
+        $lists = [
+            FormField::UserPicker => 'employees',
+            FormField::OrgUnitPicker => 'departments',
+            FormField::DesignationPicker => 'job titles',
+        ];
+
+        return $form->fields
+            ->filter(fn (FormField $field): bool => isset($lists[$field->type]))
+            ->map(fn (FormField $field): string => $this->at($step)." is answered through a link, with no sign-in, and its question [{$field->label}] "
+                ."shows the company's list of {$lists[$field->type]}. Anybody holding the link could read it. Ask for "
+                .'it in words instead.')
+            ->values()
+            ->all();
     }
 
     /**

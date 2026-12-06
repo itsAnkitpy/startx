@@ -3,12 +3,13 @@
 
     They have no login, no queue and no other screen in this product, so everything they
     need to answer the question is on this page and nothing else is: which company is
-    asking, what the step is, and the answers the step allows. Like the wrong-address page
+    asking, what the step is, and the questions the step asks. Like the wrong-address page
     it needs no front-end build — somebody outside the company must never meet a blank
-    page because assets were not compiled.
+    page because assets were not compiled. The question boxes are Filament's, so the page
+    links the stylesheet Filament ships ready-made rather than the one the panel compiles.
 --}}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -21,10 +22,14 @@
     <meta name="robots" content="noindex, nofollow">
     <meta name="referrer" content="no-referrer">
 
+    @filamentStyles
+    {{ \Filament\Support\Facades\FilamentAsset::getTheme('app')->getHtml() }}
+
     <x-brand-backdrop />
 
     <style>
-        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        /* The panel sets its own blue; a page outside it would get Filament's amber. */
+        :root { --primary-500: var(--sx-primary); --primary-600: var(--sx-primary); }
 
         body {
             min-height: 100vh;
@@ -69,25 +74,16 @@
 
         h1 { margin: 0 0 0.4rem; font-family: var(--sx-display); font-size: 1.35rem; font-weight: 600; }
 
-        p { margin: 0 0 0.5rem; color: var(--sx-muted); font-size: 0.92rem; line-height: 1.65; }
-
-        label { display: block; margin: 22px 0 8px; font-size: 0.86rem; color: var(--sx-text); }
-
-        textarea {
-            width: 100%;
-            min-height: 7rem;
-            padding: 12px 14px;
-            border: 1px solid var(--sx-hair);
-            border-radius: 12px;
-            background: rgba(0, 0, 0, 0.25);
-            color: var(--sx-text);
-            font: inherit;
-            resize: vertical;
+        /* In the layer Filament's own styles come after, so a refusal under a box stays red. */
+        @layer base {
+            p { margin: 0 0 0.5rem; color: var(--sx-muted); font-size: 0.92rem; line-height: 1.65; }
         }
+
+        .sx-questions { display: grid; row-gap: 1.25rem; margin-top: 22px; }
 
         .sx-answers { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
 
-        button {
+        .sx-answers button {
             flex: 1 1 10rem;
             padding: 12px 18px;
             border: 1px solid var(--sx-hair);
@@ -99,9 +95,11 @@
             cursor: pointer;
         }
 
-        button.sx-no { background: transparent; color: var(--sx-text); }
+        .sx-answers button.sx-no { background: transparent; color: var(--sx-text); }
 
-        button:hover { filter: brightness(1.08); }
+        .sx-answers button:hover { filter: brightness(1.08); }
+
+        .sx-answers button:disabled { opacity: 0.6; cursor: default; }
 
         .sx-note { margin-top: 22px; font-size: 0.82rem; }
 
@@ -123,47 +121,23 @@
             Start<b>X</b>
         </span>
 
-        <h1>{{ $step->name }}</h1>
-
-        <p>
-            {{ $case->tenant->name }} has asked you to answer this
-            @if ($case->subject)
-                as part of {{ $case->subject->name }}'s {{ strtolower($case->template->name) }}.
-            @else
-                as part of {{ strtolower($case->template->name) }}.
-            @endif
-        </p>
-
-        {{-- What the company's own form would not accept, in the words the engine wrote.
-             Above the box rather than on a page of its own, because the person has a live
-             link and something to correct — sending them to the dead-link page would offer
-             them a new link, which replaces the answer they are trying to give. --}}
-        @if (($refused ?? null) !== null)
-            <p class="sx-refused">{{ $refused }}</p>
-        @endif
-
-        <form method="POST" action="{{ route('step-link.submit', $token) }}">
-            @csrf
-
-            <label for="note">Anything you want on the record (optional)</label>
-            <textarea id="note" name="note" maxlength="2000">{{ $note ?? '' }}</textarea>
-
-            <div class="sx-answers">
-                @foreach ($step->allowed_outcomes ?? [] as $outcome)
-                    <button
-                        type="submit"
-                        name="outcome"
-                        value="{{ $outcome }}"
-                        @class(['sx-no' => $outcome !== 'approved'])
-                    >{{ ucfirst(str_replace('_', ' ', $outcome)) }}</button>
-                @endforeach
-            </div>
-        </form>
-
-        <p class="sx-note">
-            You can answer this once. The link works for {{ $lastsHours }} hours from when it was
-            sent and can be opened {{ $opens }} times; if it stops working it will offer you a new one.
-        </p>
+        @livewire(\App\Filament\Pages\AnswerThroughALink::class, ['token' => $token])
     </main>
+
+    {{-- A link that stops working while its page is open sends the browser back to its own
+         address, which refuses. Livewire would draw that refusal in a box over the form,
+         where it can be closed; the page itself has to go there. --}}
+    <script>
+        document.addEventListener('livewire:init', () => {
+            Livewire.interceptRequest(({ onError }) => {
+                onError(({ response, preventDefault }) => {
+                    if (response.redirected) {
+                        preventDefault();
+                        window.location.href = response.url;
+                    }
+                });
+            });
+        });
+    </script>
 </body>
 </html>

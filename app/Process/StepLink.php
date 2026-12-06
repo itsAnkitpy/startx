@@ -196,21 +196,40 @@ final class StepLink
     }
 
     /**
+     * The step this link can still answer, or a refusal.
+     *
+     * Read through the same reader every other door in the product reads through, so a
+     * case that was cancelled or answered by some other route closes this link too rather
+     * than showing a form that would be refused on submission.
+     */
+    public function stepItAnswers(CaseStep $link, bool $toOpenThePage = false): AvailableStep
+    {
+        $this->refuseUnlessItStillWorks($link, $toOpenThePage);
+
+        return $this->reader->for($link->case)->first(
+            fn (AvailableStep $waiting) => $waiting->step->sequence === (int) $link->sequence
+        ) ?? throw ProcessRefused::thatLinkNoLongerOpens();
+    }
+
+    /**
      * Whether this link still opens anything, in one place so that opening it and
      * answering through it can never disagree.
+     *
+     * The opens count only stops the page opening again, as on {@see DocumentLinks}, so the
+     * fifth open can still be answered from.
      *
      * All four failures say the same sentence. A different one for each would tell
      * somebody working through guessed addresses which guesses were nearly right, and to
      * the person holding a real link they all mean the same thing anyway.
      */
-    public function refuseUnlessItStillWorks(CaseStep $link): void
+    public function refuseUnlessItStillWorks(CaseStep $link, bool $toOpenThePage = false): void
     {
         $held = (array) $link->external_assignee;
 
         $dead = $link->superseded_at !== null
             || $link->acted_at !== null
             || ($held['used_at'] ?? null) !== null
-            || (int) ($held['opens'] ?? 0) >= self::Opens
+            || ($toOpenThePage && (int) ($held['opens'] ?? 0) >= self::Opens)
             || CarbonImmutable::parse($held['expires_at'] ?? null)->isPast();
 
         if ($dead) {

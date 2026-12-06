@@ -462,8 +462,8 @@ class MeridianSeeder extends Seeder
      *
      * A form of its own rather than a box the link page invented, because an answer that
      * no step asked for is refused everywhere else in the product and this must not be
-     * the exception. The link page still draws one fixed box; giving it the step's real
-     * form is module 10's screen and is written down there.
+     * the exception. What he still holds is asked about only once he says he holds
+     * something, and then he has to say what it is.
      */
     private function handoverConfirmationForm(): FormDefinition
     {
@@ -472,6 +472,18 @@ class MeridianSeeder extends Seeder
         FormField::factory()->on($form)->at(1)
             ->asking('note', 'Anything you want on the record', FormField::Textarea)
             ->limitedBy(['max_length' => 2000])->create();
+
+        FormField::factory()->on($form)->at(2)
+            ->asking('still_holds_something', 'Do you still have anything that belongs to the company?', FormField::Boolean)
+            ->create();
+
+        FormField::factory()->on($form)->at(3)->required()
+            ->asking('what_is_held', 'What is it, and when will you return it?', FormField::Textarea)
+            ->askedWhen('still_holds_something', '=', true)->create();
+
+        FormField::factory()->on($form)->at(4)
+            ->asking('photo_of_it', 'A photo of it, if you have one', FormField::File)
+            ->askedWhen('still_holds_something', '=', true)->create();
 
         $form->publish();
 

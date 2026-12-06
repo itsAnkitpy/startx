@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\ProcessRefused;
+use App\Filament\Pages\AnswerThroughALink;
 use App\Models\CaseEvent;
 use App\Models\CaseStep;
 use App\Models\FormDefinition;
@@ -19,9 +20,17 @@ use App\Process\PublishCheck;
 use App\Process\StepLink;
 use App\Tenancy\TenantContext;
 use Database\Seeders\MeridianSeeder;
+use Database\Seeders\VertexSeeder;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Testing\TestResponse;
+use Livewire\Exceptions\MethodNotFoundException;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
 
 /*
 | What happens when a step blows its deadline, and how somebody with no login answers one.
@@ -94,6 +103,72 @@ function addressesSentALink(): array
 function atMeridiansAddress(string $path): string
 {
     return 'http://'.MeridianSeeder::Slug.'.'.config('tenancy.central_domain').'/'.ltrim($path, '/');
+}
+
+/** The form on the page a link opens, as whoever holds the link meets it. */
+function theFormOn(string $token): Testable
+{
+    return Livewire::test(AnswerThroughALink::class, ['token' => $token]);
+}
+
+/** What the page a link opens holds of its form, which its every later request sends back. */
+function theFormAsSent(TestResponse $page): string
+{
+    preg_match('/wire:snapshot="([^"]+)"/', $page->getContent(), $found);
+
+    return html_entity_decode($found[1], ENT_QUOTES);
+}
+
+/**
+ * A request from that form to Livewire's own address at a company, the way the browser
+ * sends one.
+ *
+ * @param  array<string, mixed>  $updates
+ * @param  list<array{method: string, params: list<mixed>}>  $calls
+ * @return array{0: string, 1: array<string, mixed>, 2: array<string, string>}
+ */
+function aRequestFromTheForm(string $form, string $company, array $updates = [], array $calls = []): array
+{
+    return [
+        'http://'.$company.'.'.config('tenancy.central_domain').Livewire::getUpdateUri(),
+        ['components' => [['snapshot' => $form, 'updates' => $updates, 'calls' => $calls]]],
+        ['X-Livewire' => 'true'],
+    ];
+}
+
+/** Makes a link that still works run out of time. */
+function runsOutOfTime(string $token): void
+{
+    $link = (new StepLink)->find($token);
+    $held = $link->external_assignee;
+    $held['expires_at'] = now()->subMinute()->toIso8601String();
+    $link->forceFill(['external_assignee' => $held])->save();
+}
+
+/**
+ * A second process of Meridian's whose one step is answered through a link and whose form
+ * insists on an answer, started about Rakesh. Their exit's own questions are optional until
+ * one of them is answered, so it cannot show this.
+ */
+function anAssetReturn(): ProcessCase
+{
+    $form = FormDefinition::factory()->named('return_confirmation', 'Return confirmation')->create();
+
+    FormField::factory()->on($form)->at(1)->required()
+        ->asking('everything_returned', 'Everything returned', FormField::Boolean)->create();
+
+    $form->publish();
+
+    $template = ProcessTemplate::factory()->named('asset_return', 'Asset return')->about('employee')->create();
+
+    ProcessStep::factory()->of($template)->at(1, 1)->named('Leaver confirms what came back')
+        ->asking($form)->external()->offering('approved', 'rejected')->create();
+
+    $template->publish();
+
+    return (new CaseEngine)->open(
+        $template->fresh(), whoWorksAtMeridian('rakesh'), whoWorksAtMeridian('chandni')
+    );
 }
 
 it('adds the escalation target to an overdue step and takes it from nobody', function () {
@@ -224,13 +299,17 @@ it('sends a link to the leaver personal address and lets them answer once', func
 
     $this->get(atMeridiansAddress('step/'.$sent[0]))
         ->assertOk()
-        ->assertSee('Leaver confirms the handover');
-
-    $this->post(atMeridiansAddress('step/'.$sent[0]), ['outcome' => 'approved', 'note' => 'All handed over.'])
-        ->assertOk()
-        ->assertSee('your answer is recorded');
+        ->assertSee('Leaver confirms the handover')
+        ->assertSee('Anything you want on the record');
 
     TenantContext::run($this->meridian, function () use ($sent) {
+        theFormOn($sent[0])
+            ->set('answers.note', 'All handed over.')
+            ->call('answer', 'approved')
+            ->assertHasNoErrors()
+            ->assertSee('your answer is recorded')
+            ->assertDontSee('Anything you want on the record');
+
         $answered = CaseStep::query()->where('case_id', $sent[1])->where('sequence', 4)
             ->whereNull('superseded_at')->sole();
 
@@ -255,12 +334,12 @@ it('sends a link to the leaver personal address and lets them answer once', func
     });
 
     // The second try, whoever is holding the address by then.
-    $this->post(atMeridiansAddress('step/'.$sent[0]), ['outcome' => 'approved'])
+    $this->get(atMeridiansAddress('step/'.$sent[0]))
         ->assertForbidden()
         ->assertSee('This link no longer opens');
 });
 
-it('stops working once it has been opened its permitted number of times', function () {
+it('stops opening once it has been opened its permitted number of times, and the last can still be answered from', function () {
     $token = TenantContext::run($this->meridian, fn () => tokenForStep(theExitOf('Rakesh'), 4));
 
     for ($opened = 0; $opened < StepLink::Opens; $opened++) {
@@ -271,9 +350,12 @@ it('stops working once it has been opened its permitted number of times', functi
         ->assertForbidden()
         ->assertSee('This link no longer opens');
 
-    // Out of opens and still inside its time limit, so it is the count that stopped it.
-    $this->post(atMeridiansAddress('step/'.$token), ['outcome' => 'approved'])
-        ->assertForbidden();
+    // Out of opens and still inside its time limit, so it is the count that stopped it, and
+    // the page his fifth open drew still takes his answer.
+    TenantContext::run($this->meridian, function () use ($token) {
+        theFormOn($token)->set('answers.note', 'All handed over.')->call('answer', 'approved')
+            ->assertSee('your answer is recorded');
+    });
 });
 
 it('stops working once its time is up', function () {
@@ -423,11 +505,8 @@ it('holds an answer sent through a link to the form the client wrote', function 
         // Meridian allows two thousand characters on the one question the leaver is asked.
         // Nothing on this path had ever been checked against it: the queue screen was the
         // only thing in the product reading a form's rules, and there is no queue screen
-        // behind a link, so this door recorded whatever it was handed.
-        //
-        // The page in front of it carries its own looser copy of the same limit, which is
-        // what module 10 replaces when it draws the step's real form there. This is the
-        // writer underneath, which is the half every other door also goes through.
+        // behind a link, so this door recorded whatever it was handed. This is the writer
+        // underneath the page, which is the half every other door also goes through.
         expect(fn () => (new CaseEngine)->decideThroughALink($token, 'approved', [
             'note' => str_repeat('a', 2001),
         ]))->toThrow(ProcessRefused::class, 'Anything you want on the record');
@@ -447,41 +526,191 @@ it('holds an answer sent through a link to the form the client wrote', function 
     });
 });
 
-it('draws a refusal over the form rather than telling a live link it is dead', function () {
-    $token = TenantContext::run($this->meridian, function () {
-        // A second process of Meridian's whose one step is answered through a link and
-        // whose form insists on an answer. Their exit's handover question is optional, so
-        // it cannot show this — and a client whose external step asks something required
-        // is ordinary, not exotic.
-        $form = FormDefinition::factory()->named('return_confirmation', 'Return confirmation')->create();
+it('refuses a required question left empty under its own box, and keeps the page and the link', function () {
+    TenantContext::run($this->meridian, function () {
+        $token = tokenForStep(anAssetReturn(), 1);
 
-        FormField::factory()->on($form)->at(1)->required()
-            ->asking('everything_returned', 'Everything returned', FormField::Boolean)->create();
+        theFormOn($token)
+            ->assertSee('Everything returned')
+            ->set('answers.everything_returned', '')
+            ->call('answer', 'approved')
+            ->assertHasErrors('answers.everything_returned')
+            ->assertSee('The Everything returned field must be present.')
+            ->assertDontSee('your answer is recorded')
+            // The same page, corrected, goes through: the refusal spent nothing.
+            ->set('answers.everything_returned', '1')
+            ->call('answer', 'approved')
+            ->assertHasNoErrors()
+            ->assertSee('your answer is recorded');
+    });
+});
 
+it('asks a question only once an earlier answer calls for it, and demands it then', function () {
+    TenantContext::run($this->meridian, function () {
+        theFormOn(tokenForStep(theExitOf('Rakesh'), 4))
+            ->assertDontSee('What is it, and when will you return it?')
+            ->set('answers.still_holds_something', '1')
+            ->assertSee('What is it, and when will you return it?')
+            ->assertSee('A photo of it, if you have one')
+            ->call('answer', 'approved')
+            ->assertHasErrors('answers.what_is_held')
+            ->set('answers.what_is_held', 'The branch keys, on Monday.')
+            ->call('answer', 'approved')
+            ->assertSee('your answer is recorded');
+    });
+});
+
+it('puts a file the leaver attached with the company documents, and nowhere until then', function () {
+    Storage::fake('local');
+
+    TenantContext::run($this->meridian, function () {
+        $rakeshs = theExitOf('Rakesh');
+        $form = theFormOn(tokenForStep($rakeshs, 4))
+            ->set('answers.still_holds_something', '1')
+            ->set('answers.what_is_held', 'The branch keys.')
+            ->set('answers.photo_of_it', UploadedFile::fake()->image('keys.jpg'))
+            ->assertSee('keys.jpg');
+
+        expect(Storage::disk('local')->allFiles('case-documents'))->toBe([]);
+
+        $form->call('answer', 'approved')->assertSee('your answer is recorded');
+
+        $stored = CaseStep::query()->where('case_id', $rakeshs->getKey())->where('sequence', 4)
+            ->whereNull('superseded_at')->sole()->payload['photo_of_it'];
+
+        expect($stored['name'])->toBe('keys.jpg')
+            ->and($stored['path'])->toStartWith('case-documents/'.$this->meridian->getKey().'/');
+
+        Storage::disk('local')->assertExists($stored['path']);
+    });
+});
+
+it('refuses a file of a kind no document question takes, under its own box', function () {
+    TenantContext::run($this->meridian, function () {
+        theFormOn(tokenForStep(theExitOf('Rakesh'), 4))
+            ->set('answers.still_holds_something', '1')
+            ->set('answers.photo_of_it', UploadedFile::fake()->create('keys.exe', 10, 'application/x-msdownload'))
+            ->assertHasErrors('answers.photo_of_it');
+    });
+});
+
+it('keeps the engine refusal on the page, and an answer the step does not offer records nothing', function () {
+    TenantContext::run($this->meridian, function () {
+        $rakeshs = theExitOf('Rakesh');
+
+        theFormOn(tokenForStep($rakeshs, 4))
+            ->call('answer', 'held')
+            ->assertHasErrors('refused')
+            ->assertSee('Leaver confirms the handover')
+            ->assertDontSee('your answer is recorded');
+
+        expect(CaseStep::query()->where('case_id', $rakeshs->getKey())->where('sequence', 4)
+            ->whereNull('superseded_at')->sole()->outcome)->toBeNull();
+    });
+});
+
+it('checks the link on every request the page makes, and not only on opening', function (Closure $stops) {
+    $token = TenantContext::run($this->meridian, fn () => tokenForStep(theExitOf('Rakesh'), 4));
+
+    $form = theFormAsSent($this->get(atMeridiansAddress('step/'.$token))->assertOk());
+
+    $asks = [
+        'typing' => [['answers.note' => 'All handed over.'], []],
+        'asking where to upload' => [[], [['method' => '_startUpload', 'params' => ['answers.photo_of_it', [['name' => 'keys.jpg', 'size' => 10, 'type' => 'image/jpeg']], false]]]],
+        'answering' => [[], [['method' => 'answer', 'params' => ['approved']]]],
+    ];
+
+    // While the link works, its page is answered and handed somewhere to upload to.
+    [$to, $sent, $headers] = aRequestFromTheForm($form, MeridianSeeder::Slug, ...$asks['typing']);
+    $this->postJson($to, $sent, $headers)->assertOk();
+    [$to, $sent, $headers] = aRequestFromTheForm($form, MeridianSeeder::Slug, ...$asks['asking where to upload']);
+    expect($this->postJson($to, $sent, $headers)->assertOk()->getContent())->toContain('upload:generatedSignedUrl');
+
+    TenantContext::run($this->meridian, fn () => $stops($token));
+
+    // Afterwards nothing is answered, and the browser is sent to the page that says so.
+    foreach ($asks as $ask) {
+        [$to, $sent, $headers] = aRequestFromTheForm($form, MeridianSeeder::Slug, ...$ask);
+
+        $answer = $this->postJson($to, $sent, $headers)->assertRedirect(atMeridiansAddress('step/'.$token));
+        expect($answer->getContent())->not->toContain('signature=');
+    }
+
+    $this->get(atMeridiansAddress('step/'.$token))->assertForbidden()->assertSee('This link no longer opens');
+})->with([
+    'its time is up' => [fn (string $token) => runsOutOfTime($token)],
+    'a newer link replaced it' => [fn (string $token) => tokenForStep(theExitOf('Rakesh'), 4)],
+    'it has been answered' => [fn (string $token) => (new CaseEngine)->decideThroughALink($token, 'approved')],
+    'the exit was withdrawn' => [fn (string $token) => (new CaseEngine)->cancel(theExitOf('Rakesh'), whoWorksAtMeridian('chandni'), 'Staying on')],
+]);
+
+it('answers nothing from its page at another company address', function () {
+    $this->seed(VertexSeeder::class);
+
+    $token = TenantContext::run($this->meridian, fn () => tokenForStep(theExitOf('Rakesh'), 4));
+    $form = theFormAsSent($this->get(atMeridiansAddress('step/'.$token))->assertOk());
+
+    [$to, $sent, $headers] = aRequestFromTheForm($form, VertexSeeder::Slug, [], [['method' => 'answer', 'params' => ['approved']]]);
+    $this->postJson($to, $sent, $headers)->assertRedirect();
+
+    TenantContext::run($this->meridian, fn () => expect(theExitOf('Rakesh')->steps()->where('sequence', 4)
+        ->whereNull('superseded_at')->sole()->outcome)->toBeNull());
+});
+
+it('does not let the browser swap the link its page was opened with', function () {
+    TenantContext::run($this->meridian, function () {
+        theFormOn(tokenForStep(theExitOf('Rakesh'), 4))->set('token', 'somebody-elses');
+    });
+})->throws(CannotUpdateLockedPropertyException::class);
+
+it('hands the browser none of the company own lists, whatever question it names', function () {
+    TenantContext::run($this->meridian, function () {
+        $departments = FormField::query()->where('type', FormField::OrgUnitPicker)->firstOrFail();
+
+        theFormOn(tokenForStep(theExitOf('Rakesh'), 4))->call('optionsFor', $departments->getKey());
+    });
+})->throws(MethodNotFoundException::class);
+
+it('opens nothing on the platform own address once the page has been drawn either', function () {
+    $token = TenantContext::run($this->meridian, fn () => tokenForStep(theExitOf('Rakesh'), 4));
+    $form = theFormAsSent($this->get(atMeridiansAddress('step/'.$token))->assertOk());
+
+    [, $sent, $headers] = aRequestFromTheForm($form, MeridianSeeder::Slug, ['answers.note' => 'x']);
+
+    $this->postJson('http://'.config('tenancy.central_domain').Livewire::getUpdateUri(), $sent, $headers)
+        ->assertRedirect();
+});
+
+it('links the stylesheet Filament ships, so the page needs no build', function () {
+    $token = TenantContext::run($this->meridian, fn () => tokenForStep(theExitOf('Rakesh'), 4));
+
+    $this->get(atMeridiansAddress('step/'.$token))
+        ->assertOk()
+        ->assertSee('css/filament/filament/app.css', escape: false)
+        ->assertDontSee('build/assets', escape: false);
+
+    expect(public_path('css/filament/filament/app.css'))->toBeFile();
+});
+
+it('refuses to make live a link step that would list the company own people, departments or job titles', function (string $type, string $named) {
+    TenantContext::run($this->meridian, function () use ($type, $named) {
+        $form = FormDefinition::factory()->named('handed_over_to', 'Handed over to')->create();
+        FormField::factory()->on($form)->at(1)->asking('handed_to', 'Who you handed over to', $type)->create();
         $form->publish();
 
-        $template = ProcessTemplate::factory()->named('asset_return', 'Asset return')->about('employee')->create();
+        $link = ProcessTemplate::factory()->named('handover', 'Handover')->about('employee')->create();
+        ProcessStep::factory()->of($link)->at(1, 1)->named('Leaver says who')->asking($form)->external()->create();
 
-        ProcessStep::factory()->of($template)->at(1, 1)->named('Leaver confirms what came back')
-            ->asking($form)->external()->offering('approved', 'rejected')->create();
+        expect(fn () => $link->publish())->toThrow(ProcessRefused::class, "list of {$named}");
 
-        $template->publish();
+        // The same question is fine on a step an employee answers.
+        $queue = ProcessTemplate::factory()->named('handover_in', 'Handover in')->about('employee')->create();
+        ProcessStep::factory()->of($queue)->at(1, 1)->named('Manager says who')->asking($form)->heldByTheRole('hr_head')->create();
 
-        $started = (new CaseEngine)->open(
-            $template->fresh(), whoWorksAtMeridian('rakesh'), whoWorksAtMeridian('chandni')
-        );
-
-        return tokenForStep($started, 1);
+        expect((new PublishCheck($queue))->problems())->toBe([]);
     });
-
-    // The page in front of this draws one fixed box for a note and cannot ask the question
-    // at all, which is module 10's screen to fix. What matters here is where the refusal
-    // lands: not on the page that says the link is finished, whose only way forward is a
-    // new link — that replaces the answer being given, hands over the same box again and
-    // spends one of the link's opens each time round.
-    $this->post(atMeridiansAddress('step/'.$token), ['outcome' => 'approved'])
-        ->assertStatus(422)
-        ->assertSee('Leaver confirms what came back')
-        ->assertSee('Everything returned')
-        ->assertDontSee('This link no longer opens');
-});
+})->with([
+    'employees' => [FormField::UserPicker, 'employees'],
+    'departments' => [FormField::OrgUnitPicker, 'departments'],
+    'job titles' => [FormField::DesignationPicker, 'job titles'],
+]);
