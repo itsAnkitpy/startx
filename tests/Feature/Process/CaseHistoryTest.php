@@ -399,7 +399,8 @@ it('lets the person who raised a request read what happened to it, and nothing e
         $somebodyElsesExit = ProcessCase::query()->whereRelation('subject', 'first_name', 'Deepak')->sole();
 
         expect(CaseResource::getEloquentQuery()->get()->map(fn (ProcessCase $case): string => $case->template->key)->all())
-            ->toBe(['hiring_request', 'hiring_request'])
+            // The three requests she raised in the demo, one of them already approved.
+            ->toBe(['hiring_request', 'hiring_request', 'hiring_request'])
             ->and($anjali->can('view', $somebodyElsesExit))->toBeFalse()
             ->and($anjali->can('view', $request->fresh()))->toBeTrue();
     });

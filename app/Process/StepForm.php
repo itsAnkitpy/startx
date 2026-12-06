@@ -6,6 +6,7 @@ use App\Exceptions\ProcessRefused;
 use App\Models\Designation;
 use App\Models\FormField;
 use App\Models\OrgUnit;
+use App\Models\ProcessCase;
 use App\Models\ProcessStep;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
@@ -586,7 +587,12 @@ class StepForm
         $limits = (array) $field->validation;
 
         return match ($field->type) {
-            FormField::Text => ['string', 'max:'.$this->length($limits, self::DefaultTextLength)],
+            // A personal email is checked as one, by the name every link reads it under (P4).
+            FormField::Text => [
+                'string',
+                'max:'.$this->length($limits, self::DefaultTextLength),
+                ...($field->key === ProcessCase::PersonalEmail ? ['email'] : []),
+            ],
             FormField::Textarea => ['string', 'max:'.$this->length($limits, self::DefaultParagraphLength)],
             FormField::Number => ['numeric', ...$this->range($limits)],
             // Never negative. A recovery of minus two thousand rupees is a payable, and

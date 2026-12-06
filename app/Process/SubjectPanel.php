@@ -64,7 +64,7 @@ final class SubjectPanel
 
             if ($asked !== []) {
                 return [
-                    'heading' => 'What this request is for',
+                    'heading' => $case->template->subject_kind === 'candidate' ? 'Who this is about' : 'What this request is for',
                     'who' => null,
                     'instead' => null,
                     'facts' => $asked,
@@ -107,11 +107,13 @@ final class SubjectPanel
     }
 
     /**
-     * What the case was raised asking for, read off the first step's own answers.
+     * What the case was raised asking for: the first step's own questions, each at its
+     * latest answer, so a candidate's phone corrected through their link reads here as
+     * their links read it (P4).
      *
-     * The first step rather than every step, because the later ones are the approvals
-     * themselves: an approver's own remarks belong on their card, not in the panel above
-     * it telling them what they are deciding.
+     * The first step's questions rather than every step's, because the later ones are the
+     * approvals themselves: an approver's own remarks belong on their card, not in the panel
+     * above it telling them what they are deciding.
      *
      * Empty when nothing has been answered yet, which is what sends a case about nobody
      * back to the plain sentence below.
@@ -126,11 +128,13 @@ final class SubjectPanel
             return [];
         }
 
-        $answers = (array) ($case->liveSteps->firstWhere('sequence', $first->sequence)?->payload ?? []);
+        $asked = (array) ($case->liveSteps->firstWhere('sequence', $first->sequence)?->payload ?? []);
 
-        if ($answers === []) {
+        if ($asked === []) {
             return [];
         }
+
+        $answers = array_intersect_key($case->answersSoFar(), $asked);
 
         $forms = new StepForm;
         $facts = [];

@@ -1,0 +1,139 @@
+<?php
+
+namespace App\Process;
+
+use App\Authorization\Permission;
+use App\Authorization\PermissionResolver;
+use App\Exceptions\ProcessRefused;
+use App\Models\OrgUnit;
+use App\Models\ProcessCase;
+use App\Models\ProcessTemplate;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Starting an onboarding for one candidate from an approved hiring request (module 10
+ * step 2, P2), never past its positions.
+ *
+ * The one place PHP knows what a hiring request is: the process it runs on, and the answers
+ * it is read for by name, its department and how many positions it is for. Everything else
+ * about it is still rows.
+ *
+ * **Whoever raised the request may start one, or anybody who may add people to the
+ * department it names** (Ankit, 6 December 2026). Asked here, on the server, every time:
+ * the button on the request's page is only a way in.
+ */
+final class Onboarding
+{
+    /** The process a hiring request runs on. */
+    public const HiringRequest = 'hiring_request';
+
+    /** The process an approved hiring request starts. */
+    public const Process = 'onboarding';
+
+    /**
+     * The live onboarding, and only while its first step belongs to whoever starts it: a
+     * start answers that step as them, so with anybody else holding it every press would be
+     * refused.
+     */
+    public function process(): ?ProcessTemplate
+    {
+        $process = ProcessTemplate::query()
+            ->where('key', self::Process)
+            ->where('status', ProcessTemplate::Published)
+            ->with('steps')
+            ->first();
+
+        return ($process?->steps->first()?->assignee_rule['kind'] ?? null) === 'initiator' ? $process : null;
+    }
+
+    /**
+     * Whether this person may start an onboarding from this case: an approved hiring
+     * request, closed by its last approval rather than turned down or withdrawn, and they
+     * raised it or may add people to its department.
+     */
+    public function mayStart(User $person, ProcessCase $request): bool
+    {
+        if ($request->template->key !== self::HiringRequest
+            || $request->state !== ProcessCase::Closed
+            || $request->liveSteps->contains('outcome', 'rejected')) {
+            return false;
+        }
+
+        if ((int) $request->initiated_by === (int) $person->getKey()) {
+            return true;
+        }
+
+        $department = $request->answersSoFar()['department'] ?? null;
+        $unit = is_numeric($department) ? OrgUnit::query()->find((int) $department) : null;
+
+        return $unit !== null && app(PermissionResolver::class)->allows($person, Permission::CreatePerson, $unit);
+    }
+
+    /** How many positions the request is for. */
+    public function positions(ProcessCase $request): int
+    {
+        return (int) ($request->answersSoFar()['positions'] ?? 0);
+    }
+
+    /**
+     * The onboardings started from the request that still hold one of its positions: open
+     * or finished. A cancelled one frees its position, and so does one turned down (Ankit,
+     * 6 December 2026, as Oracle Recruiting and Greenhouse free an opening).
+     */
+    public function startedFrom(ProcessCase $request): int
+    {
+        return ProcessCase::query()
+            ->where('hiring_request_id', $request->getKey())
+            ->whereNull('cancelled_at')
+            ->whereDoesntHave('liveSteps', fn (Builder $step) => $step->where('outcome', 'rejected'))
+            ->count();
+    }
+
+    /**
+     * Open an onboarding for one candidate and answer its first step with what was typed,
+     * as one piece of work.
+     *
+     * **Under the request's own lock**, held to the end of the write, so two people starting
+     * the last position in the same second cannot both pass the count: the second waits,
+     * then counts the first.
+     *
+     * @param  array<string, mixed>  $answers  what was typed on the onboarding's first step
+     */
+    public function start(ProcessCase $request, User $by, array $answers): ProcessCase
+    {
+        $process = $this->process() ?? throw ProcessRefused::noOnboardingIsLive();
+
+        return DB::transaction(function () use ($request, $by, $answers, $process): ProcessCase {
+            $request = ProcessCase::query()->whereKey($request->getKey())->lockForUpdate()->firstOrFail();
+
+            if (! $this->mayStart($by, $request)) {
+                throw ProcessRefused::notAnOnboardingYouMayStart();
+            }
+
+            $positions = $this->positions($request);
+            $started = $this->startedFrom($request);
+
+            if ($started >= $positions) {
+                throw ProcessRefused::everyPositionIsStarted($positions, $started);
+            }
+
+            $engine = new CaseEngine;
+            $case = $engine->open($process, by: $by);
+            $case->forceFill(['hiring_request_id' => $request->getKey()])->save();
+
+            $engine->decide($case, (int) $process->steps->first()->sequence, 'approved', $by, $answers);
+
+            // Whatever the company's own form asks, every link to the candidate needs both.
+            $case->unsetRelation('liveSteps');
+            $given = $case->answersSoFar();
+
+            if ($case->whereToReachThem() === null || trim((string) ($given[ProcessCase::PersonalPhone] ?? '')) === '') {
+                throw ProcessRefused::aCandidateNeedsAnEmailAndPhone();
+            }
+
+            return $case;
+        });
+    }
+}

@@ -156,7 +156,7 @@ final class StepLink
             (new Sender)->sendOurOwnWords(
                 $case,
                 TemplateCatalogue::LinkToAnswerAStep,
-                $case->subject,
+                $case->subject ?? $person,
                 $case->tenant->name.' — '.$step->name,
                 $person['name'].",\n\n"
                     .$case->tenant->name.' needs you to answer one step: '.$step->name.".\n\n"
@@ -278,29 +278,18 @@ final class StepLink
     }
 
     /**
-     * Who answers this step, and where to reach them.
-     *
-     * The person the case is about, at the personal address module 01 records for them —
-     * the only address in the product that outlives the account. A candidate's own address
-     * arriving on the case's answer form is the other half the plan names, and it waits
-     * for module 04 to build forms: naming the cell it comes from before those exist would
-     * mean either honouring a guess or breaking a file a client has already typed.
+     * Who answers this step, and where to reach them: the person the case is about at
+     * their personal address, the only one that outlives the account, or a candidate at
+     * the case's latest answer ({@see ProcessCase::whereToReachThem()}).
      *
      * @return array{name: string, email: string}
      */
     private function whoAnswersIt(ProcessCase $case, string $step): array
     {
-        $person = $case->subject;
-        $address = $person instanceof User ? trim((string) $person->personal_email) : '';
-
-        if ($address === '') {
-            throw ProcessRefused::thereIsNowhereToSendTheLink(
-                $step,
-                $person instanceof User ? $person->name : 'the person this case is about',
-            );
-        }
-
-        return ['name' => $person->name, 'email' => $address];
+        return $case->whereToReachThem() ?? throw ProcessRefused::thereIsNowhereToSendTheLink(
+            $step,
+            $case->subject?->name ?? $case->candidateName() ?? 'the person this case is about',
+        );
     }
 
     /** The client company's own address with the token on it. */

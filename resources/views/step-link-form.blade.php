@@ -39,14 +39,18 @@
             @endforeach
         </div>
 
+        {{-- A step offering nothing but approval is somebody sending their details, such as
+             a candidate's, so its one button says so rather than "Approved". --}}
+        @php($outcomes = (array) ($step->allowed_outcomes ?? []))
+
         <div class="sx-answers">
-            @foreach ($step->allowed_outcomes ?? [] as $outcome)
+            @foreach ($outcomes as $outcome)
                 <button
                     type="button"
                     wire:click="answer('{{ $outcome }}')"
                     wire:loading.attr="disabled"
                     @class(['sx-no' => $outcome !== 'approved'])
-                >{{ ucfirst(str_replace('_', ' ', $outcome)) }}</button>
+                >{{ $outcomes === ['approved'] ? 'Send' : ucfirst(str_replace('_', ' ', $outcome)) }}</button>
             @endforeach
         </div>
 

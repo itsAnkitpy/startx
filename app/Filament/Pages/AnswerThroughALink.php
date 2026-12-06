@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Exceptions\ProcessRefused;
 use App\Filament\Pages\Concerns\DrawsAStepsForm;
 use App\Models\FormField;
+use App\Models\ProcessCase;
 use App\Process\AvailableStep;
 use App\Process\CaseEngine;
 use App\Process\StepForm;
@@ -50,6 +51,18 @@ class AnswerThroughALink extends Component
     public bool $answered = false;
 
     private ?AvailableStep $waiting = null;
+
+    /**
+     * A candidate's email and phone shown back to be corrected, where the step asks either
+     * (P4): the case's latest answer, the one their links go to. Nothing else is filled in,
+     * so no answer anybody at the company gave reaches the person holding the link.
+     */
+    public function mount(): void
+    {
+        $asked = $this->questions()->pluck('key')->intersect(ProcessCase::ContactDetails);
+
+        $this->answers = array_intersect_key($this->waiting()->case->answersSoFar(), $asked->flip()->all());
+    }
 
     public function hydrate(): void
     {

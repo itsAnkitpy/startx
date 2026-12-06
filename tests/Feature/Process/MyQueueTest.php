@@ -588,8 +588,10 @@ it('warns whoever turns down an exit that the leaver is emailed the reason, and 
 
 it('narrows the queue to one kind of work', function () {
     TenantContext::run($this->meridian, function () {
+        // The two still waiting on an approval; the demo's third is already approved.
         $hiringRequests = ProcessCase::query()
             ->whereRelation('template', 'key', 'hiring_request')
+            ->whereNull('closed_at')
             ->pluck('id')
             ->sort()
             ->values()
@@ -667,7 +669,7 @@ it('reads the ones past their deadline first, most overdue at the top', function
                 ->values()
                 ->all()
         )->toBe(
-            ProcessCase::query()->whereRelation('template', 'key', 'hiring_request')
+            ProcessCase::query()->whereRelation('template', 'key', 'hiring_request')->whereNull('closed_at')
                 ->pluck('id')->sort()->values()->all()
         );
     });

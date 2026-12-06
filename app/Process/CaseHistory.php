@@ -214,6 +214,13 @@ class CaseHistory
             return $subject->name."'s ".$case->template->name;
         }
 
+        // A candidate has a name before they have an account, typed when it was started.
+        $candidate = $case->candidateName();
+
+        if ($candidate !== null) {
+            return $candidate."'s ".$case->template->name;
+        }
+
         $asked = collect((new SubjectPanel)->of($case)['facts'])
             ->filter(fn (string $answer): bool => mb_strlen($answer) <= self::HeadingRoom)
             ->take(2);

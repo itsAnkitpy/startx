@@ -176,6 +176,12 @@ class ProcessStepFactory extends Factory
         return $this->state(['assignee_rule' => ['kind' => 'role_global', 'role' => $roleKey]]);
     }
 
+    /** Whoever opened the case, for a first step answered as it opens: an onboarding's start. */
+    public function heldByWhoeverStartedIt(): static
+    {
+        return $this->state(['assignee_rule' => ['kind' => 'initiator']]);
+    }
+
     /** The manager of whoever opened the case, rather than of the person it is about. */
     public function heldByTheInitiatorsManager(): static
     {

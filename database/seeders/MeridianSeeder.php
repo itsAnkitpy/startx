@@ -76,7 +76,10 @@ class MeridianSeeder extends Seeder
 
             $this->casesAlreadyRunning($exit, $people);
             $this->theExitBuiltWithTheMistake($people);
-            $this->hiringRequestsWaitingOnRakesh($this->hiringRequestProcess(), $people, $units);
+            $hiring = $this->hiringRequestProcess();
+            $this->hiringRequestsWaitingOnRakesh($hiring, $people, $units);
+            $this->aHiringRequestAlreadyApproved($hiring, $people, $units);
+            $this->onboardingProcess();
             $this->priyaCoveringRakeshWhileHeIsAway($people);
         });
     }
@@ -725,6 +728,102 @@ class MeridianSeeder extends Seeder
             'target_start_date' => $wanted,
             'justification' => 'Second manager for the Shimla branch as the depot volumes grow.',
         ]);
+    }
+
+    /**
+     * A third hiring request, already approved, so an onboarding can be started from it
+     * straight away: Anjali raised it, so it is hers to start, and Rakesh and Priya hold HR
+     * over Shimla, so it is theirs too. One position, so a second start can be watched being
+     * refused.
+     *
+     * @param  array<string, User>  $people
+     * @param  array{company: OrgUnit, north: OrgUnit, shimla: OrgUnit, pune: OrgUnit}  $units
+     */
+    private function aHiringRequestAlreadyApproved(ProcessTemplate $hiring, array $people, array $units): void
+    {
+        $engine = new CaseEngine;
+        $request = $engine->open($hiring, by: $people['anjali']);
+
+        $engine->decide($request, 1, 'approved', $people['anjali'], [
+            'department' => $units['shimla']->getKey(),
+            'designation' => $this->designationCalled('Operations Officer'),
+            'replaces_a_leaver' => 'new_headcount',
+            'positions' => 1,
+            'annual_ctc' => 650000,
+            'employment_type' => 'permanent',
+            'target_start_date' => now()->addMonth()->format('Y-m-d'),
+            'justification' => 'A night-shift operations officer for the Shimla depot.',
+        ]);
+
+        // Under the director's threshold, so the branch's approval finishes it.
+        $engine->decide($request, 2, 'approved', $people['rakesh']);
+    }
+
+    /**
+     * Meridian's onboarding, as far as module 10 has built it: whoever starts it from an
+     * approved hiring request types the candidate's details, and the candidate checks their
+     * email and phone through a link to that email. The approvals, the offer, the letters and
+     * the account follow in later steps.
+     *
+     * The first step is answered as the onboarding opens, by whoever started it, whose right
+     * to is asked of the request before anything opens.
+     */
+    private function onboardingProcess(): void
+    {
+        $onboarding = ProcessTemplate::factory()->named('onboarding', 'Onboarding')->about('candidate')->create();
+
+        ProcessStep::factory()->of($onboarding)->at(1, 1)->named('Start the onboarding')
+            ->asking($this->onboardingStartForm())
+            ->heldByWhoeverStartedIt()->offering('approved')->create();
+
+        ProcessStep::factory()->of($onboarding)->at(2, 2)->named('Candidate checks their details')
+            ->asking($this->candidateDetailsForm())
+            ->external()->offering('approved')->dueIn(72)->create();
+
+        $onboarding->publish();
+    }
+
+    /** The candidate as whoever starts the onboarding knows them, by the names the person's record uses. */
+    private function onboardingStartForm(): FormDefinition
+    {
+        $form = FormDefinition::factory()->named('onboarding_start', 'Starting an onboarding')->create();
+
+        FormField::factory()->on($form)->at(1)->required()
+            ->asking('first_name', 'First name')->limitedBy(['max_length' => 255])->create();
+
+        FormField::factory()->on($form)->at(2)
+            ->asking('last_name', 'Last name')->limitedBy(['max_length' => 255])->create();
+
+        $this->contactQuestions($form, 3);
+
+        FormField::factory()->on($form)->at(5)->required()
+            ->asking('joining_date', 'Joining date', FormField::Date)->create();
+
+        $form->publish();
+
+        return $form;
+    }
+
+    /** The candidate's email and phone shown back to them to correct. */
+    private function candidateDetailsForm(): FormDefinition
+    {
+        $form = FormDefinition::factory()->named('candidate_details', 'Your details')->create();
+
+        $this->contactQuestions($form, 1);
+
+        $form->publish();
+
+        return $form;
+    }
+
+    /** The two the candidate's links read, both required (P4). */
+    private function contactQuestions(FormDefinition $form, int $from): void
+    {
+        FormField::factory()->on($form)->at($from)->required()
+            ->asking('personal_email', 'Personal email')->limitedBy(['max_length' => 255])->create();
+
+        FormField::factory()->on($form)->at($from + 1)->required()
+            ->asking('personal_phone', 'Phone')->limitedBy(['max_length' => 30])->create();
     }
 
     /** One of the client's own designations, by the words on it. */

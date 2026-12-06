@@ -76,12 +76,9 @@ final class DocumentLinks
             // second cannot both leave a live link.
             ProcessCase::query()->whereKey($case->getKey())->lockForUpdate()->first();
 
-            $person = $case->subject;
-            $address = trim((string) $person?->personal_email);
-
-            if (! $person instanceof User || $address === '') {
-                throw ProcessRefused::thereIsNowhereToSendTheirDocuments($person?->name ?? 'the person this case is about');
-            }
+            $reach = $case->whereToReachThem()
+                ?? throw ProcessRefused::thereIsNowhereToSendTheirDocuments($case->subject?->name ?? 'the person this case is about');
+            $address = $reach['email'];
 
             DocumentLink::query()
                 ->where('case_id', $case->getKey())
@@ -118,9 +115,9 @@ final class DocumentLinks
             (new Sender)->sendOurOwnWords(
                 $case,
                 TemplateCatalogue::LinkToTheirDocuments,
-                $person,
+                $case->subject ?? $reach,
                 $company.' — your documents',
-                $person->name.",\n\n"
+                $reach['name'].",\n\n"
                     .$company.' has issued your '
                     .$documents->map(fn (IssuedDocument $document): string => strtolower($document->name()))->join(', ', ' and ')
                     .". Open this link to read, download and answer each one:\n\n"
@@ -201,7 +198,7 @@ final class DocumentLinks
         }
 
         // Before anything is stored, as at the letters step.
-        if (trim((string) $case->subject->personal_email) === '') {
+        if ($case->whereToReachThem() === null) {
             throw ProcessRefused::thereIsNowhereToSendTheirDocuments($about);
         }
 

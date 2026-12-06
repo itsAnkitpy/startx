@@ -826,4 +826,37 @@ class ProcessRefused extends RuntimeException
     {
         return new self("Say why you are refusing the {$document}, in at least {$atLeast} characters.");
     }
+
+    /*
+    | Starting an onboarding from a hiring request (module 10 step 2)
+    */
+
+    /**
+     * Starting an onboarding from a case that is not an approved hiring request, or by
+     * somebody who neither raised it nor may add people to its department. One sentence for
+     * all of them, since each is answered the same way: start from a request that is yours.
+     */
+    public static function notAnOnboardingYouMayStart(): self
+    {
+        return new self('Only an approved hiring request starts an onboarding, by whoever raised it or may add people to its department.');
+    }
+
+    /** A start past the request's positions, counting the onboardings started against it and not cancelled (P2). */
+    public static function everyPositionIsStarted(int $positions, int $started): self
+    {
+        return new self('This hiring request is for '.$positions.' '.($positions === 1 ? 'position' : 'positions')
+            .', and '.$started.' '.($started === 1 ? 'onboarding has' : 'onboardings have').' already been started from it.');
+    }
+
+    /** No onboarding switched on at this company, so a request has nothing to start. */
+    public static function noOnboardingIsLive(): self
+    {
+        return new self('Your company has no onboarding switched on, so none can be started.');
+    }
+
+    /** An onboarding started without the candidate's personal email and phone, which every link to them needs (P4). */
+    public static function aCandidateNeedsAnEmailAndPhone(): self
+    {
+        return new self("An onboarding needs the candidate's personal email and phone, so their links can reach them.");
+    }
 }

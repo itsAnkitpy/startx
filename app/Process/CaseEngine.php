@@ -619,7 +619,7 @@ final class CaseEngine
             throw ProcessRefused::notBeforeTheLastWorkingDay($about, $ahead->format('j F Y'));
         }
 
-        if (trim((string) $case->subject?->personal_email) === '') {
+        if ($case->whereToReachThem() === null) {
             throw ProcessRefused::thereIsNowhereToSendTheLetters($step->name, $about);
         }
     }

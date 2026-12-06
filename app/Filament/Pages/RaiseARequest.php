@@ -246,6 +246,12 @@ class RaiseARequest extends Page
                     || app(PermissionResolver::class)->allows($person, Permission::UpdatePerson);
             }
 
+            // An onboarding starts only from an approved hiring request (P2), whoever its
+            // first step belongs to.
+            if ($process->subject_kind === 'candidate') {
+                return false;
+            }
+
             $first = $process->steps->first();
 
             if ($first === null) {

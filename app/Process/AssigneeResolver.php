@@ -22,7 +22,7 @@ use Illuminate\Support\Collection;
 /**
  * Whose job a step is, worked out every time somebody asks.
  *
- * Nothing here is stored. A step's `assignee_rule` names one of six ways to find its
+ * Nothing here is stored. A step's `assignee_rule` names one of seven ways to find its
  * people and this turns that into accounts, at the moment a queue is read and again at
  * the moment somebody acts. The alternative — writing the names down when the step opens
  * — needs a nightly job to repair itself every time somebody changes role, goes on leave
@@ -55,12 +55,19 @@ use Illuminate\Support\Collection;
 final class AssigneeResolver
 {
     /**
-     * The six ways a step finds its people. Allow-listed rather than an expression
-     * language, so a client's administrator can be shown a list of six things in module
+     * The seven ways a step finds its people. Allow-listed rather than an expression
+     * language, so a client's administrator can be shown a list of seven things in module
      * 12's screen instead of being handed a syntax.
+     *
+     * `initiator` is whoever opened the case, for a first step answered as the case opens:
+     * an onboarding's start, whose permission is asked before it opens (module 10 step 2).
+     * The raise screen never offers a process starting with one, so nobody raises it there,
+     * and publishing refuses it on any later step and as where a late step goes, so nobody
+     * approves their own case.
      */
     public const Kinds = [
         'reporting_manager',
+        'initiator',
         'initiators_manager',
         'role_in_scope',
         'role_global',
@@ -170,8 +177,8 @@ final class AssigneeResolver
     /**
      * Whoever a step widens to once its own target has run out.
      *
-     * The same six ways of finding people, read from `escalate_to` instead of from
-     * `assignee_rule`, which is why there is no seventh mechanism here and no second
+     * The same seven ways of finding people, read from `escalate_to` instead of from
+     * `assignee_rule`, which is why there is no further mechanism here and no second
      * vocabulary for a client to learn.
      *
      * **No stand-in at the end of it.** When the escalation rule finds nobody the step
@@ -293,7 +300,7 @@ final class AssigneeResolver
     }
 
     /**
-     * Candidates in levels, nearest first, for whichever of the six ways this step uses.
+     * Candidates in levels, nearest first, for whichever of the seven ways this step uses.
      *
      * Each level is a list of account ids and nothing more, and they are produced one at
      * a time rather than all at once — the ordinary case is that the first level has
@@ -303,7 +310,7 @@ final class AssigneeResolver
      * case to be quietly answered with nobody, and publishing refuses one before a case
      * can ever run on it.
      *
-     * @param  array<string, mixed>  $rule  one of the six, read from `assignee_rule` or from
+     * @param  array<string, mixed>  $rule  one of the seven, read from `assignee_rule` or from
      *                                      `escalate_to` — they are the same vocabulary
      * @return iterable<int, list<int>>
      */
@@ -311,6 +318,7 @@ final class AssigneeResolver
     {
         return match ($rule['kind'] ?? null) {
             'reporting_manager' => $this->reportingLineAbove($case->subject_user_id),
+            'initiator' => $case->initiated_by === null ? [] : [[(int) $case->initiated_by]],
             'initiators_manager' => $this->reportingLineAbove($case->initiated_by),
             'role_in_scope' => $this->holdersOfARoleUpTheTree($case, $rule),
             'role_global' => $this->everyHolderOfARole((string) ($rule['role'] ?? '')),

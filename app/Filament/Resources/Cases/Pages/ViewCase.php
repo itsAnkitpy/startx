@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Cases\Pages;
 
 use App\Exceptions\ProcessRefused;
+use App\Filament\Pages\StartOnboarding;
 use App\Filament\Resources\Cases\CaseResource;
 use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
@@ -14,6 +15,7 @@ use App\Process\AvailableSteps;
 use App\Process\CaseEngine;
 use App\Process\CaseHistory;
 use App\Process\DocumentLinks;
+use App\Process\Onboarding;
 use App\Process\StepForm;
 use Carbon\CarbonImmutable;
 use Carbon\Exceptions\InvalidFormatException;
@@ -35,7 +37,8 @@ use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
  * One case, with the whole story of it underneath — and, on somebody's exit, the six
  * things that can be done to it from this screen: change its last working day, withdraw
  * it, override a clearance on hold, hand over their work, send the leaver a fresh link
- * to their documents, and issue them a document once it has closed.
+ * to their documents, and issue them a document once it has closed. On an approved hiring
+ * request, start an onboarding from it.
  */
 class ViewCase extends ViewRecord
 {
@@ -52,6 +55,7 @@ class ViewCase extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            $this->startOnboarding(),
             $this->chase(),
             $this->sendAFreshLink(),
             $this->issueADocument(),
@@ -392,6 +396,21 @@ class ViewCase extends ViewRecord
                     .($handover['moved']['stand_in'] ? ', and who picks up a step nobody holds on the settings screen.' : '.');
             })
             ->visible(fn (): bool => (new CaseHistory)->handoverSettled($this->theCase()) !== null);
+    }
+
+    /**
+     * Start an onboarding for one candidate, on an approved hiring request (module 10 step
+     * 2), for whoever raised it or may add people to its department. The page it opens asks
+     * again on the press, the count of positions included.
+     */
+    private function startOnboarding(): Action
+    {
+        return Action::make('startOnboarding')
+            ->label('Start onboarding')
+            ->icon('heroicon-o-user-plus')
+            ->visible(fn (): bool => (new Onboarding)->mayStart(auth()->user(), $this->theCase())
+                && (new Onboarding)->process() !== null)
+            ->url(fn (): string => StartOnboarding::getUrl(['request' => $this->theCase()->getKey()]));
     }
 
     private function theCase(): ProcessCase

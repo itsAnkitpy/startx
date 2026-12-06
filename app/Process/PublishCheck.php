@@ -419,6 +419,16 @@ final readonly class PublishCheck
             ];
         }
 
+        // Whoever started the case answers the step that opens it and no other, or they
+        // would approve their own case: the control Workday calls a restricted role
+        // combination, initiator and approver on the same process.
+        if ($kind === 'initiator' && ! $step->is($this->template->steps->first())) {
+            return [
+                $this->at($step).' belongs to [initiator], whoever started the case. Only the first step '
+                    .'can, the one answered as the case opens: on a later step they would approve their own case.',
+            ];
+        }
+
         $hasNoAccount = $step->participant_kind === 'external';
 
         if ($kind === 'external' && ! $hasNoAccount) {
@@ -469,6 +479,13 @@ final readonly class PublishCheck
             return [
                 $this->at($step).' goes to ['.$this->readable($kind).'] when it runs late, which is not '
                     .'one of the ways a step can find its people: '.implode(', ', AssigneeResolver::Kinds).'.',
+            ];
+        }
+
+        if ($kind === 'initiator') {
+            return [
+                $this->at($step).' goes to [initiator], whoever started the case, when it runs late, so '
+                    .'they would approve their own case.',
             ];
         }
 

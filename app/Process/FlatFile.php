@@ -50,6 +50,7 @@ final class FlatFile
     /** What a resolver in shorthand takes after the colon, or null where it takes nothing. */
     private const Resolvers = [
         'reporting_manager' => null,
+        'initiator' => null,
         'initiators_manager' => null,
         'role_in_scope' => 'role',
         'role_global' => 'role',

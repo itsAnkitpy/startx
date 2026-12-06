@@ -79,6 +79,17 @@ class ProcessCase extends Model
     ];
 
     /**
+     * The candidate's contact details, by the names the person's record keeps them under
+     * (P15). Every link to a candidate goes to the latest answer to the first, and a link
+     * step asking either shows the latest answer back to be corrected (P4).
+     */
+    public const PersonalEmail = 'personal_email';
+
+    public const PersonalPhone = 'personal_phone';
+
+    public const ContactDetails = [self::PersonalEmail, self::PersonalPhone];
+
+    /**
      * How somebody's employment ended, in the words a client reads. A fixed list rather
      * than the client's own reasons for leaving, because the gratuity rule reads these
      * words and the law has no others; the database refuses anything else.
@@ -249,6 +260,48 @@ class ProcessCase extends Model
     public function answersSoFar(): array
     {
         return $this->liveSteps->sortBy('sequence')->pluck('payload')->collapse()->all();
+    }
+
+    /**
+     * The candidate's name, from the case's own answers, on a case about somebody with no
+     * account yet: the questions named as the person's record names them (P15).
+     */
+    public function candidateName(): ?string
+    {
+        if ($this->template->subject_kind !== 'candidate') {
+            return null;
+        }
+
+        $answers = $this->answersSoFar();
+        $name = trim(implode(' ', array_filter(
+            [$answers['first_name'] ?? null, $answers['middle_name'] ?? null, $answers['last_name'] ?? null],
+            fn (mixed $part): bool => is_string($part) && trim($part) !== '',
+        )));
+
+        return $name === '' ? null : $name;
+    }
+
+    /**
+     * Who a link on this case goes to, and where, read in this one place by every link (P4):
+     * the person the case is about at their personal address once there is a person, the
+     * candidate's latest answer before that, so a correction moves every later link. Null
+     * when there is no address to write to, as on a case about nobody.
+     *
+     * @return array{name: string, email: string}|null
+     */
+    public function whereToReachThem(): ?array
+    {
+        $person = $this->subject;
+
+        [$name, $email] = match (true) {
+            $person instanceof User => [$person->name, $person->personal_email],
+            $this->template->subject_kind === 'candidate' => [$this->candidateName(), $this->answersSoFar()[self::PersonalEmail] ?? null],
+            default => [null, null],
+        };
+
+        $email = trim((string) $email);
+
+        return $email === '' ? null : ['name' => (string) $name, 'email' => $email];
     }
 
     /** What has been done on this case. A step nobody has touched has no row here. */
