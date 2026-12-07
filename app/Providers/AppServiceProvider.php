@@ -5,10 +5,13 @@ namespace App\Providers;
 use App\Authorization\PermissionResolver;
 use App\Authorization\TenantPasswordBrokers;
 use App\Models\User;
+use App\Notifications\PasswordLink;
 use App\Process\AssigneeResolver;
+use App\Process\NewEmployee;
 use App\Process\StepForm;
 use App\Settings\SettingDeclaration;
 use App\Settings\Settings;
+use Filament\Auth\Notifications\ResetPassword;
 use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Auth\EloquentUserProvider;
 use Illuminate\Contracts\Foundation\Application;
@@ -42,6 +45,11 @@ class AppServiceProvider extends ServiceProvider
             'auth.password',
             fn () => new TenantPasswordBrokers($this->app),
         );
+
+        // Filament's password email is queued, and a queued job runs with no client company
+        // in scope to find the person by. Filament asks the container for it, so ours, sent at
+        // once, takes its place.
+        $this->app->bind(ResetPassword::class, PasswordLink::class);
     }
 
     public function boot(): void
@@ -150,6 +158,27 @@ class AppServiceProvider extends ServiceProvider
                 .'well as the usual chain. A request already under way keeps the figure that was true '
                 .'when it was raised, so changing this affects the next one rather than the ones in '
                 .'flight.',
+        ));
+
+        // Module 10 step 4's employee code pattern (P16): the account step fills in the next
+        // code, and HR may change it.
+        Settings::declare(new SettingDeclaration(
+            key: NewEmployee::CodePrefix,
+            label: 'Employee code prefix',
+            type: 'text',
+            default: null,
+            rule: 'nullable|string|max:20',
+            help: 'What every employee code starts with, such as MER-. A new employee is offered the prefix '
+                .'and the next number after the highest code already starting with it.',
+        ));
+
+        Settings::declare(new SettingDeclaration(
+            key: NewEmployee::CodeDigits,
+            label: 'Digits in an employee code',
+            type: 'integer',
+            default: 4,
+            rule: 'required|integer|min:1|max:10',
+            help: 'How many digits follow the prefix, with zeros in front: 4 makes the 42nd code MER-0042.',
         ));
     }
 }

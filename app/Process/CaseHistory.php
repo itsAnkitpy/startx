@@ -317,17 +317,26 @@ class CaseHistory
     /**
      * What was changed on the case itself rather than at one of its steps, oldest first: a
      * moved last working day, a corrected way of leaving, a withdrawal, each with who, when
-     * and why, and the leaver's sign-in going off after their last day. Read off the case's
-     * own trail, so the page says what was done on the day.
+     * and why, the leaver's sign-in going off after their last day, and a new employee's account
+     * being created. Read off the case's own trail, so the page says what was done on the day.
      *
      * @return list<string>
      */
     public function changesSinceItOpened(ProcessCase $case): array
     {
         return $case->events
-            ->whereIn('type', ['case_amended', 'case_cancelled', CaseEngine::SignInSwitchedOffEvent])
+            ->whereIn('type', ['case_amended', 'case_cancelled', CaseEngine::SignInSwitchedOffEvent, NewEmployee::CreatedEvent])
             ->map(function (CaseEvent $event): string {
                 $said = (array) $event->payload;
+
+                // The onboarding's last step (module 10 step 4): where the password link went,
+                // since the email itself is never kept on the list of what was sent.
+                if ($event->type === NewEmployee::CreatedEvent) {
+                    return 'Account created for '.$said['name'].', employee code '.$said['employee_code'].', by '
+                        .($event->actor?->name ?? 'somebody').' on '
+                        .$event->created_at->timezone(FilamentTimezone::get())->format('j F Y')
+                        .'. A link to set their password went to '.$said['work_email'].'.';
+                }
 
                 if ($event->type === CaseEngine::SignInSwitchedOffEvent) {
                     $handedBack = (int) ($said['handed_back'] ?? 0);
@@ -499,11 +508,12 @@ class CaseHistory
     /**
      * How one outcome at one step reads. Approving a letters step is the letters going out, and
      * a link step answering a document accepts or declines it, such as a candidate's offer
-     * (module 10 step 3).
+     * (module 10 step 3). Approving the onboarding's last step creates the account (step 4).
      */
     private function said(ProcessStep $step, string $outcome): string
     {
         return match (true) {
+            $outcome === 'approved' && $step->createsThePerson() => 'Account created',
             $outcome === 'approved' && $step->issues() !== [] => 'Issued',
             $outcome === 'approved' && $step->answers() !== null => 'Accepted',
             $outcome === 'sent_back' && $step->answers() !== null => 'Declined',

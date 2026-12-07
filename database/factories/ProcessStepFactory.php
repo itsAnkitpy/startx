@@ -120,6 +120,12 @@ class ProcessStepFactory extends Factory
         return $this->state(['on_complete' => [['answer' => $kind]]]);
     }
 
+    /** A step whose approval creates the person an onboarding is about (module 10 step 4). */
+    public function creatingThePerson(): static
+    {
+        return $this->state(['on_complete' => [['create' => 'person']]]);
+    }
+
     /** A step that sends a case back only to this earlier step, as HR verification does to the manager's review. */
     public function sendingBackTo(int $sequence): static
     {

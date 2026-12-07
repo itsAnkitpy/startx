@@ -117,7 +117,8 @@ it('clears expired links across every client company at once', function () {
     TenantContext::run($this->meridian, fn () => Password::broker()->createToken($this->meridianPriya));
     TenantContext::run($this->vertex, fn () => Password::broker()->createToken($this->vertexPriya));
 
-    $this->travel(2)->hours();
+    // Past the 24 hours every password link lasts (module 10 step 4).
+    $this->travel(25)->hours();
 
     // Housekeeping runs with no single client company in scope. Narrowed, it would match
     // nothing and report success — the silent-success shape this module keeps meeting.

@@ -111,7 +111,9 @@ return [
         'users' => [
             'provider' => 'users',
             'table' => env('AUTH_PASSWORD_RESET_TOKEN_TABLE', 'password_reset_tokens'),
-            'expire' => 60,
+            // A day, the welcome link and "Forgot password" alike (Ankit, 7 December 2026):
+            // a new employee opening their first email after lunch finds it still working.
+            'expire' => 1440,
             'throttle' => 60,
         ],
     ],

@@ -433,7 +433,7 @@ class ViewCase extends ViewRecord
             ->label('Send a fresh link')
             ->icon('heroicon-o-envelope')
             ->visible(fn (): bool => $this->documentsWaitingThatTheyMayOpen())
-            ->modalHeading(fn (): string => 'Send '.$this->theCase()->subject?->name.' a fresh link to their documents')
+            ->modalHeading(fn (): string => 'Send '.$this->theCase()->personName().' a fresh link to their documents')
             ->modalDescription('It goes to the personal email address on their record, and any link sent before stops working. Use it when the first email never arrived, for example because the address was wrong and has since been corrected. Once a day.')
             ->modalSubmitActionLabel('Send it')
             ->action(function (Action $action): void {
@@ -458,7 +458,7 @@ class ViewCase extends ViewRecord
 
                 Notification::make()
                     ->success()
-                    ->title('A fresh link is on its way to '.$case->subject?->name)
+                    ->title('A fresh link is on its way to '.$case->personName())
                     ->body('How it went shows below under what we sent.')
                     ->send();
             });

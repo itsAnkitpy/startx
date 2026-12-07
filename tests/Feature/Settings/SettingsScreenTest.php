@@ -89,12 +89,12 @@ it('saves a new salary threshold and reads it back', function () {
 
         // And only the switch that moved. The page carries every switch there is, so
         // saving one must not stamp Chandni onto the others as though she had changed
-        // them. Meridian is seeded with a stand-in already chosen, by nobody, and it stays
-        // that way.
+        // them. Meridian is seeded with a stand-in and a code prefix already chosen, by
+        // nobody, and they stay that way.
         expect(TenantSetting::query()->where('key', 'hiring_director_threshold')->sole()->updated_by)
             ->toBe(meridiansPersonCalled('chandni')->getKey())
-            ->and(TenantSetting::query()->where('key', '!=', 'hiring_director_threshold')->sole()->updated_by)
-            ->toBeNull();
+            ->and(TenantSetting::query()->where('key', '!=', 'hiring_director_threshold')->pluck('updated_by')->all())
+            ->toBe([null, null]);
     });
 });
 

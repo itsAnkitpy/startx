@@ -143,7 +143,8 @@
         <h1>Your documents from {{ $case->tenant->name }}</h1>
 
         <p>
-            {{ $case->tenant->name }} has issued these to you as part of your exit. Open each one to
+            {{ $case->tenant->name }} has issued these to you as part of your
+            {{ $case->template->subject_kind === 'candidate' ? 'joining' : 'exit' }}. Open each one to
             read or download it, then answer it here.
         </p>
 

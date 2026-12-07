@@ -1,11 +1,14 @@
 <?php
 
+use App\Filament\Pages\AnswerThroughALink;
 use App\Models\FormField;
 use App\Models\IssuedDocument;
 use App\Models\Office;
 use App\Models\ProcessCase;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Process\AvailableStep;
+use App\Process\AvailableSteps;
 use App\Process\CaseEngine;
 use App\Process\Onboarding;
 use App\Tenancy\Rls;
@@ -19,6 +22,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 /*
@@ -394,4 +398,72 @@ function theLastLinkSentTo(string $address): ?string
 function onMeridiansSite(string $path): string
 {
     return 'http://'.MeridianSeeder::Slug.'.'.config('tenancy.central_domain').'/'.ltrim($path, '/');
+}
+
+/*
+| Asha Verma's onboarding at Meridian, from module 10 step 3 on.
+*/
+
+function ashasOnboarding(): ProcessCase
+{
+    return ProcessCase::query()->whereNotNull('hiring_request_id')->sole();
+}
+
+/** @return list<string> the names of the steps waiting on her onboarding */
+function whatAshaWaitsOn(): array
+{
+    return (new AvailableSteps)->for(ashasOnboarding())->map(fn (AvailableStep $step) => $step->step->name)->values()->all();
+}
+
+/** Somebody starts her onboarding, with any answer changed, and she confirms her details and gives her date of birth through her link. */
+function ashaIsStarted(array $over = [], string $by = 'anjali'): void
+{
+    (new Onboarding)->start(theApprovedRequest(), whoMayHire($by), aCandidate($over));
+
+    Livewire::test(AnswerThroughALink::class, ['token' => theLastLinkSentTo('asha@personal.example')])
+        ->set('answers.date_of_birth', '1998-05-14')
+        ->call('answer', 'approved')
+        ->assertHasNoErrors();
+}
+
+/** Rakesh reviews her as her manager and approves her for the branch, and Priya verifies her. */
+function ashaIsApproved(): void
+{
+    $engine = new CaseEngine;
+
+    $engine->decide(ashasOnboarding(), 3, 'approved', whoMayHire('rakesh'));
+    $engine->decide(ashasOnboarding(), 4, 'approved', whoMayHire('rakesh'));
+    $engine->decide(ashasOnboarding(), 5, 'approved', whoMayHire('priya'));
+}
+
+function priyaOffersAsha(int $pay = 650000, string $joining = '2027-01-04'): void
+{
+    (new CaseEngine)->decide(ashasOnboarding(), 6, 'approved', whoMayHire('priya'), [
+        'annual_ctc' => $pay,
+        'joining_date' => $joining,
+    ]);
+}
+
+function ashaDeclines(string $why = 'I was hoping for seven lakh a year.'): void
+{
+    Livewire::test(AnswerThroughALink::class, ['token' => theLastLinkSentTo('asha@personal.example')])
+        ->set('reason', $why)
+        ->call('answer', 'sent_back')
+        ->assertHasNoErrors();
+}
+
+/** @return list<string> every email sent to this address, oldest first, as its subject above its text */
+function mailsTo(string $address): array
+{
+    return Mail::mailer()->getSymfonyTransport()->messages()
+        ->filter(fn ($message) => $message->getEnvelope()->getRecipients()[0]->getAddress() === $address)
+        ->map(fn ($message) => $message->getOriginalMessage()->getSubject()."\n".$message->getOriginalMessage()->getTextBody())
+        ->values()
+        ->all();
+}
+
+/** @return list<IssuedDocument> her offers, oldest first */
+function ashasOffers(): array
+{
+    return IssuedDocument::query()->where('case_id', ashasOnboarding()->getKey())->orderBy('id')->get()->all();
 }

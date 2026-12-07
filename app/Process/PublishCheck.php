@@ -180,6 +180,7 @@ final readonly class PublishCheck
             $this->problemsWithWhatItAsks($step),
             $this->problemsWithWhatItAnswers($step),
             $this->problemsWithWhereItSendsBack($step),
+            $this->problemsWithThePersonItCreates($step),
         );
 
         foreach ($step->open_conditions ?? [] as $set) {
@@ -256,6 +257,35 @@ final readonly class PublishCheck
         }
 
         return $problems;
+    }
+
+    /**
+     * A step creating the person (module 10 step 4) built so that it would create somebody
+     * twice, at the wrong moment, or with no address to sign in with: only on an onboarding,
+     * answered by an employee, asking for the work email, and last and alone. Last, so the
+     * onboarding closes as the person is created, and nothing still running on it reads the
+     * new employee as an exit's leaver.
+     *
+     * @return list<string>
+     */
+    private function problemsWithThePersonItCreates(ProcessStep $step): array
+    {
+        if (! $step->createsThePerson()) {
+            return [];
+        }
+
+        $at = $this->at($step).' creates the person, ';
+
+        return array_values(array_filter([
+            $this->template->subject_kind !== 'candidate' ? $at.'which only an onboarding can do.' : null,
+            // Either way a step goes to somebody with no account: an answer through a link
+            // never creates the person, so the onboarding would close with nobody created.
+            (new AssigneeResolver)->isForSomebodyWithNoAccount($step) ? $at.'which only an employee can answer, not a link.' : null,
+            ! ($step->form?->fields ?? collect())->contains('key', NewEmployee::WorkEmail)
+                ? $at.'so it asks "'.NewEmployee::WorkEmail.'", the address they will sign in with.' : null,
+            $this->template->steps->contains(fn (ProcessStep $other): bool => $other->isNot($step) && $other->group_no >= $step->group_no)
+                ? $at.'so it runs last and on its own.' : null,
+        ]));
     }
 
     /**

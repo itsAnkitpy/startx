@@ -68,11 +68,14 @@ class ProcessCasePolicy
      *
      * Only on a case about a person, because there is nobody to hand the work on from
      * otherwise — the same thing the record refuses, asked here as a question so the
-     * control is not offered where it could only be refused.
+     * control is not offered where it could only be refused. **And only on a process about
+     * an employee**: a finished onboarding names its new employee (module 10 step 4), who
+     * has nothing to hand on.
      */
     public function settleHandover(User $user, ProcessCase $case): bool
     {
         return $case->subject_user_id !== null
+            && $case->template->subject_kind === 'employee'
             && $this->permissions->allowsEverywhere($user, Permission::SettleHandover);
     }
 
@@ -179,11 +182,14 @@ class ProcessCasePolicy
      *
      * Over the department the case pinned, like {@see changeExit()}, and never on a case
      * about themselves. Whether the exit has closed, and whether they may open what they
-     * issue, are asked where it is issued.
+     * issue, are asked where it is issued. Only on a process about an employee: a finished
+     * onboarding names its new employee (module 10 step 4), who has not left.
      */
     public function issueAfterClose(User $user, ProcessCase $case): bool
     {
-        if ($case->subject_user_id === null || (int) $case->subject_user_id === (int) $user->getKey()) {
+        if ($case->subject_user_id === null
+            || $case->template->subject_kind !== 'employee'
+            || (int) $case->subject_user_id === (int) $user->getKey()) {
             return false;
         }
 

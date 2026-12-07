@@ -44,6 +44,12 @@ class IssuedDocument extends Model
      */
     public const OfferLetter = 'offer_letter';
 
+    /**
+     * A new employee's appointment letter (module 10 step 4, P7), drawn from the company's
+     * wording after the offer is accepted, and answered "Received" through the documents link.
+     */
+    public const AppointmentLetter = 'appointment_letter';
+
     /** Each answer the recipient may give, as their button reads and as the answer reads after. */
     public const Answers = [
         'received' => ['Received', 'Received'],
@@ -60,6 +66,8 @@ class IssuedDocument extends Model
      * also read tax numbers (P17), and is only received. The offer carries the candidate's pay,
      * so it opens only for whoever started the onboarding or may see the money over its
      * department, and is answered on its own step, so the documents link offers no answer to it.
+     * The appointment letter carries the same pay, so it opens by the offer's rule (Ankit,
+     * 7 December 2026), and is only received.
      */
     private const Kinds = [
         self::RelievingLetter => ['Relieving letter', 'view', ['received']],
@@ -67,6 +75,7 @@ class IssuedDocument extends Model
         self::SettlementStatement => ['Settlement statement', 'viewSettlement', ['accepted', 'refused']],
         self::TaxCertificate => ['Yearly salary tax certificate', 'viewTaxCertificate', ['received']],
         self::OfferLetter => ['Offer letter', 'viewOffer', []],
+        self::AppointmentLetter => ['Appointment letter', 'viewOffer', ['received']],
     ];
 
     /**
@@ -128,6 +137,16 @@ class IssuedDocument extends Model
     public static function answeredThroughTheirLink(string $kind): bool
     {
         return self::Kinds[$kind][2] !== [];
+    }
+
+    /**
+     * The kinds the documents link lists and answers: every one but the offer.
+     *
+     * @return list<string>
+     */
+    public static function kindsAnsweredThroughTheirLink(): array
+    {
+        return array_values(array_filter(array_keys(self::Kinds), self::answeredThroughTheirLink(...)));
     }
 
     /** Whether it still waits for an answer through the documents link. */

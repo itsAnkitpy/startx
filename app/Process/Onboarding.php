@@ -133,6 +133,10 @@ final class Onboarding
                 throw ProcessRefused::aCandidateNeedsAnEmailAndPhone();
             }
 
+            // Somebody here already, working or gone, before anybody is asked anything about
+            // them (module 10 step 4). Asked again when their account is created.
+            (new NewEmployee)->refuseIfTheyAreKnown($given);
+
             return $case;
         });
     }

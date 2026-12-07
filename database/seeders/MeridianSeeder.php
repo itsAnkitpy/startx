@@ -21,6 +21,7 @@ use App\Models\User;
 use App\Notifications\TemplateCatalogue;
 use App\Process\AssigneeResolver;
 use App\Process\CaseEngine;
+use App\Process\NewEmployee;
 use App\Settings\Settings;
 use App\Tenancy\TenantContext;
 use Illuminate\Database\Seeder;
@@ -72,6 +73,9 @@ class MeridianSeeder extends Seeder
             // path can be watched landing somewhere with a warning on the case, rather
             // than being taken on trust from a test name.
             app(Settings::class)->set(AssigneeResolver::StandInSetting, (int) $people['chandni']->getKey());
+
+            // The pattern every seeded code already follows, so a new employee's comes next.
+            app(Settings::class)->set(NewEmployee::CodePrefix, 'EMP');
 
             $exit = $this->exitProcess();
 
@@ -292,6 +296,16 @@ class MeridianSeeder extends Seeder
         $lineOfBusiness = Role::factory()->keyed('lob_head', 'Line-of-business head')->create();
         $director = Role::factory()->keyed('director', 'Director')->create();
 
+        // Who gets ready for somebody joining, on the onboarding, as the two roles above carry
+        // no actions. Chandni holds both over the whole company until the equipment step gives
+        // the departments people of their own.
+        $itHead = Role::factory()->keyed('it_head', 'IT head')->create();
+        $adminHead = Role::factory()->keyed('admin_head', 'Admin head')->create();
+
+        // The starter role that grants nothing, which every company created through the
+        // platform has and a new employee is given when the onboarding creates them.
+        Role::factory()->keyed(Role::EmployeeKey, 'Employee')->system()->create();
+
         $grant($hrHead, $people['rakesh'], $units['shimla']);
         $grant($hrHead, $people['priya'], $units['shimla']);
         $grant($financeHead, $people['chandni'], null);
@@ -305,6 +319,8 @@ class MeridianSeeder extends Seeder
         // company, so the expensive ones reach her whichever branch they name.
         $grant($lineOfBusiness, $people['rakesh'], $units['shimla']);
         $grant($director, $people['chandni'], null);
+        $grant($itHead, $people['chandni'], null);
+        $grant($adminHead, $people['chandni'], null);
     }
 
     /**
@@ -766,8 +782,10 @@ class MeridianSeeder extends Seeder
      * email and phone through a link to that email. The manager they will report to reviews
      * them, the branch's line-of-business head approves, HR verifies and may send it back to
      * the manager, HR issues the offer, and the candidate accepts it or declines it through a
-     * link, a decline coming back to HR for a revised offer. The appointment letter, equipment
-     * and the account follow in later steps.
+     * link, a decline coming back to HR for a revised offer. HR issues the appointment letter,
+     * which the candidate marks received through the documents link; IT and Admin get ready
+     * side by side; and from the joining date HR creates the account, which closes it. IT and
+     * Admin are plain forms until module 10's equipment step gives them the stock list.
      *
      * The first step is answered as the onboarding opens, by whoever started it, whose right
      * to is asked of the request before anything opens. The office picked there is the
@@ -812,6 +830,23 @@ class MeridianSeeder extends Seeder
         ProcessStep::factory()->of($onboarding)->at(7, 7)->named('Candidate answers the offer')
             ->external()->answering(IssuedDocument::OfferLetter)
             ->offering('approved', 'sent_back')->dueIn(72)->create();
+
+        ProcessStep::factory()->of($onboarding)->at(8, 8)->named('Issue the appointment letter')
+            ->heldByTheRole('hr_head', 'department')->issuing(IssuedDocument::AppointmentLetter)
+            ->offering('approved')->dueIn(48)->escalatingTo($lateItGoesTo)->create();
+
+        ProcessStep::factory()->of($onboarding)->at(9, 9)->named('IT gets ready')
+            ->asking($this->readyForm('it_ready', 'What IT has ready'))
+            ->heldByTheRoleAnywhere('it_head')->offering('approved')->dueIn(48)->escalatingTo($lateItGoesTo)->create();
+
+        ProcessStep::factory()->of($onboarding)->at(10, 9)->named('Admin gets ready')
+            ->asking($this->readyForm('admin_ready', 'What Admin has ready'))
+            ->heldByTheRoleAnywhere('admin_head')->offering('approved')->dueIn(48)->escalatingTo($lateItGoesTo)->create();
+
+        ProcessStep::factory()->of($onboarding)->at(11, 10)->named('Create the employee')
+            ->asking($this->newEmployeeForm())
+            ->heldByTheRole('hr_head', 'department')->creatingThePerson()
+            ->offering('approved')->dueIn(48)->escalatingTo($lateItGoesTo)->create();
 
         $onboarding->publish();
     }
@@ -866,12 +901,50 @@ class MeridianSeeder extends Seeder
         return $form;
     }
 
-    /** The candidate's email and phone shown back to them to correct. */
+    /**
+     * The candidate's email and phone shown back to them to correct, and their date of birth,
+     * by the name the person's record keeps it under, so their account is made with it (P15).
+     */
     private function candidateDetailsForm(): FormDefinition
     {
         $form = FormDefinition::factory()->named('candidate_details', 'Your details')->create();
 
         $this->contactQuestions($form, 1);
+
+        FormField::factory()->on($form)->at(3)->required()
+            ->asking(NewEmployee::DateOfBirth, 'Date of birth', FormField::Date)->create();
+
+        $form->publish();
+
+        return $form;
+    }
+
+    /** What a department has ready for somebody joining, as a note, until the stock list arrives. */
+    private function readyForm(string $key, string $label): FormDefinition
+    {
+        $form = FormDefinition::factory()->named($key, $label)->create();
+
+        FormField::factory()->on($form)->at(1)
+            ->asking('notes', 'What is ready for them', FormField::Textarea)->limitedBy(['max_length' => 2000])->create();
+
+        $form->publish();
+
+        return $form;
+    }
+
+    /**
+     * What HR types to create the account: the work email they will sign in with, and the code,
+     * which comes filled in from the company's pattern.
+     */
+    private function newEmployeeForm(): FormDefinition
+    {
+        $form = FormDefinition::factory()->named('new_employee', 'The new employee')->create();
+
+        FormField::factory()->on($form)->at(1)->required()
+            ->asking(NewEmployee::WorkEmail, 'Work email')->limitedBy(['max_length' => 255])->create();
+
+        FormField::factory()->on($form)->at(2)
+            ->asking(NewEmployee::EmployeeCode, 'Employee code')->limitedBy(['max_length' => 255])->create();
 
         $form->publish();
 

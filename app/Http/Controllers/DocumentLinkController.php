@@ -61,7 +61,7 @@ class DocumentLinkController extends Controller
         return Storage::disk($issued->disk)->response(
             $issued->path,
             // A slash is refused in a file name, and a leaver's name can carry one ("d/o").
-            str_replace(['/', '\\'], '-', $issued->name().', '.$link->case->subject?->name.'.pdf'),
+            str_replace(['/', '\\'], '-', $issued->name().', '.$link->case->personName().'.pdf'),
             [
                 'Content-Type' => 'application/pdf',
                 'X-Content-Type-Options' => 'nosniff',
@@ -151,7 +151,7 @@ class DocumentLinkController extends Controller
         return response()->view('document-link', [
             'token' => $token,
             'case' => $link->case,
-            'documents' => $link->case->issuedDocuments()->get(),
+            'documents' => $link->case->documentsOnTheirLink()->get(),
             'lastsHours' => StepLink::LastsHours,
             'opens' => StepLink::Opens,
             ...$also,

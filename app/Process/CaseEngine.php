@@ -542,6 +542,15 @@ final class CaseEngine
                 $this->refuseUnlessTheLettersMayGo($case, $step);
             }
 
+            // The onboarding's last step (module 10 step 4), refused before its joining date on
+            // the company's own calendar, as an exit's letters are before the last working day.
+            $creating = $outcome === 'approved' && $step->createsThePerson();
+            $joining = $creating ? $case->joiningDateStillAhead() : null;
+
+            if ($joining !== null) {
+                throw ProcessRefused::notBeforeTheJoiningDate((string) $case->personName(), $joining->format('j F Y'));
+            }
+
             // Both outcomes that hand the work back to somebody else have to say why. A
             // hold is an argument another department has to answer and a send-back is a
             // correction somebody has to make, and neither is any use as a bare word.
@@ -571,6 +580,19 @@ final class CaseEngine
             // for — Chandni rejects Rakesh's clearance *because* the figure is wrong, and
             // she sends it back to have it corrected.
             $attempt->payload = (new StepForm)->answeredAgain($step, (array) $attempt->payload, $payload, $outcome === 'approved');
+
+            // In the same write as the answer, under the case's lock, so the person exists only
+            // if the step is answered, and a second press finds it answered. The code HR left
+            // empty is the pattern's next, kept on the step as the one given.
+            if ($creating) {
+                $newEmployee = new NewEmployee;
+                $given = (array) $attempt->payload;
+                $code = trim((string) ($given[NewEmployee::EmployeeCode] ?? ''));
+                $attempt->payload = [...$given, NewEmployee::EmployeeCode => $code === '' ? $newEmployee->nextCode() : $code];
+
+                $newEmployee->create($case, $attempt->payload, $by);
+            }
+
             $attempt->save();
 
             $this->fileTheSettlement($case, $attempt, $step);

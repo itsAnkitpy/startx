@@ -22,9 +22,16 @@
     $whatWasSaid = $record['whatWasSaid'];
     $awayPerson = $record['coveringFor'];
 
-    // An exit's letters wait for the last working day, and the engine refuses them before
-    // it, so the card says when rather than offering a button that can only be refused.
+    // An exit's letters wait for the last working day, and a new employee's account for the
+    // joining date (module 10 step 4). The engine refuses each before its day, so the card
+    // says when rather than offering a button that can only be refused.
     $lettersFrom = $step->issues() === [] ? null : $case->lastWorkingDayStillAhead();
+    $accountFrom = $step->createsThePerson() ? $case->joiningDateStillAhead() : null;
+    $notYet = match (true) {
+        $lettersFrom !== null => \App\Exceptions\ProcessRefused::notBeforeTheLastWorkingDay((string) $case->personName(), $lettersFrom->format('j F Y'))->getMessage(),
+        $accountFrom !== null => \App\Exceptions\ProcessRefused::notBeforeTheJoiningDate((string) $case->personName(), $accountFrom->format('j F Y'))->getMessage(),
+        default => null,
+    };
 @endphp
 
 {{-- No section around this. In a content grid Filament already draws each row as a
@@ -184,10 +191,8 @@
             {{-- Approving is one press. Every other outcome asks for a reason first: the
                  engine refuses a hold and a send-back without one, and a rejection with no
                  words on it tells the person whose request ended nothing at all. --}}
-            @if ($lettersFrom !== null)
-                <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ \App\Exceptions\ProcessRefused::notBeforeTheLastWorkingDay((string) $case->subject?->name, $lettersFrom->format('j F Y'))->getMessage() }}
-                </p>
+            @if ($notYet !== null)
+                <p class="text-sm text-gray-500 dark:text-gray-400">{{ $notYet }}</p>
             @endif
 
             @foreach ($step->allowed_outcomes ?? [] as $outcome)
@@ -195,7 +200,7 @@
                      needs answering, not holding again, and the reason it was held is on
                      the card above. --}}
                 @continue ($onHold && $outcome === 'held')
-                @continue ($lettersFrom !== null && $outcome === 'approved')
+                @continue ($notYet !== null && $outcome === 'approved')
 
                 <x-filament::button
                     :color="$outcome === 'approved' ? 'success' : ($outcome === 'rejected' ? 'danger' : 'gray')"

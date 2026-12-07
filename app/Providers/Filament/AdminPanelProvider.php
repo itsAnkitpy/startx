@@ -4,6 +4,8 @@ namespace App\Providers\Filament;
 
 use App\Filament\Auth\EditProfile;
 use App\Filament\Auth\Login;
+use App\Filament\Auth\RequestPasswordReset;
+use App\Filament\Auth\ResetPassword;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -28,6 +30,9 @@ class AdminPanelProvider extends PanelProvider
             ->path('admin')
             ->viteTheme('resources/css/filament/admin/theme.css')
             ->login(Login::class)
+            // "Forgot password" for everybody (module 10 step 4, P12): a new employee's first
+            // link lapses, and asking again is the answer. Both pages read `work_email`.
+            ->passwordReset(RequestPasswordReset::class, ResetPassword::class)
             // A person's own account page, in the panel's own layout: tenancy is off, so
             // nothing needs the bare one Filament defaults to.
             ->profile(EditProfile::class, isSimple: false)

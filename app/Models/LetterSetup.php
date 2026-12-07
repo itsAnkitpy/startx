@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\Storage;
  * which checks each one is a PNG or JPEG that draws and refuses a path the browser sends back
  * that this row does not already hold.
  */
-#[Fillable(['relieving_letter', 'experience_letter', 'offer_letter', 'letterhead', 'footer', 'signature', 'signed_by', 'signed_as'])]
+#[Fillable(['relieving_letter', 'experience_letter', 'offer_letter', 'appointment_letter', 'letterhead', 'footer', 'signature', 'signed_by', 'signed_as'])]
 class LetterSetup extends Model
 {
     use BelongsToTenant;

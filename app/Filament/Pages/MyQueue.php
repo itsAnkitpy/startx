@@ -17,6 +17,7 @@ use App\Process\AvailableStep;
 use App\Process\AvailableSteps;
 use App\Process\CaseDocuments;
 use App\Process\CaseEngine;
+use App\Process\NewEmployee;
 use App\Process\StepForm;
 use BackedEnum;
 use Filament\Notifications\Notification;
@@ -181,6 +182,15 @@ class MyQueue extends Page implements HasTable
             }
 
             $this->answers[$waiting->case->getKey()][$waiting->step->sequence] = $this->withoutDocuments($waiting->step, $given);
+        }
+
+        // A new employee's code, filled in from the company's pattern for HR to keep or change
+        // (module 10 step 4, P16). Left empty, the engine gives the same next code. Only on a
+        // form that asks for it: the engine refuses an answer to a question the form lacks.
+        foreach ($queue as $waiting) {
+            if ($waiting->step->createsThePerson() && (new StepForm)->fields($waiting->step)->contains('key', NewEmployee::EmployeeCode)) {
+                $this->answers[$waiting->case->getKey()][$waiting->step->sequence][NewEmployee::EmployeeCode] ??= (new NewEmployee)->nextCode();
+            }
         }
     }
 
@@ -691,12 +701,17 @@ class MyQueue extends Page implements HasTable
                 ),
             $caseId,
             // Approving a letters step issues them for good, so it says that: an exit's
-            // letters, or a candidate's offer letter (module 10 step 3).
-            $outcome === 'approved' && $waiting !== null && $waiting->step->issues() !== []
-                ? $waiting->case->personName()."'s ".(count($waiting->step->issues()) === 1
-                    ? strtolower(IssuedDocument::nameOf($waiting->step->issues()[0])).' was issued.'
-                    : 'letters were issued.')
-                : 'Recorded.',
+            // letters, or a candidate's offer letter (module 10 step 3). Creating the person
+            // says where their password link went (step 4).
+            match (true) {
+                $outcome === 'approved' && $waiting?->step->createsThePerson() => $waiting->case->personName()
+                    ."'s account was created. A link to set their password went to their work email.",
+                $outcome === 'approved' && $waiting !== null && $waiting->step->issues() !== [] => $waiting->case->personName()."'s "
+                    .(count($waiting->step->issues()) === 1
+                        ? strtolower(IssuedDocument::nameOf($waiting->step->issues()[0])).' was issued.'
+                        : 'letters were issued.'),
+                default => 'Recorded.',
+            },
         );
 
         // Only once it is actually recorded. A refusal is a sentence asking the person to
@@ -768,11 +783,16 @@ class MyQueue extends Page implements HasTable
     }
 
     /**
-     * What a button for one outcome says, and on a step that issues documents what approving
-     * does: an exit's letters, or a candidate's offer letter (module 10 step 3).
+     * What a button for one outcome says, and on a step that issues documents or creates the
+     * person what approving does: an exit's letters, a candidate's offer letter (module 10
+     * step 3), or a new employee's account (step 4).
      */
     public function buttonFor(string $outcome, ?ProcessStep $step = null): string
     {
+        if ($outcome === 'approved' && $step?->createsThePerson()) {
+            return 'Create the account';
+        }
+
         if ($outcome === 'approved' && $step !== null && $step->issues() !== []) {
             return count($step->issues()) === 1
                 ? 'Issue the '.strtolower(IssuedDocument::nameOf($step->issues()[0]))

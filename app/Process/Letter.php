@@ -23,7 +23,7 @@ use Symfony\Component\HtmlSanitizer\HtmlSanitizerConfig;
 use Tiptap\Editor;
 
 /**
- * A letter, a leaver's relieving or experience letter or a candidate's offer: the client's
+ * A letter, a leaver's relieving or experience letter or a candidate's offer or appointment: the client's
  * wording with the person's details in it, drawn as a PDF and kept exactly as it was drawn. The settlement statement is drawn
  * and kept the same way, from our own page rather than a client's wording.
  *
@@ -51,6 +51,7 @@ final class Letter
         IssuedDocument::RelievingLetter => 'Relieving letter',
         IssuedDocument::ExperienceLetter => 'Experience letter',
         IssuedDocument::OfferLetter => 'Offer letter',
+        IssuedDocument::AppointmentLetter => 'Appointment letter',
     ];
 
     /** Every token a leaver's letter may name, as the editor's side panel lists it. */
@@ -65,8 +66,8 @@ final class Letter
     ];
 
     /**
-     * Every token an offer may name (P7): the candidate has no employee code and no last day,
-     * and the offer names what was agreed for them.
+     * Every token an offer or an appointment letter may name (P7): the candidate has no
+     * employee code and no last day, and both letters name what was agreed for them.
      */
     public const OfferTokens = [
         'person.name' => 'Name',
@@ -86,7 +87,7 @@ final class Letter
      */
     public static function tokensOf(string $kind): array
     {
-        return $kind === IssuedDocument::OfferLetter ? self::OfferTokens : self::Tokens;
+        return in_array($kind, [IssuedDocument::OfferLetter, IssuedDocument::AppointmentLetter], true) ? self::OfferTokens : self::Tokens;
     }
 
     /**
@@ -163,7 +164,7 @@ final class Letter
     {
         $today = now($company->timezone);
 
-        if ($kind === IssuedDocument::OfferLetter) {
+        if (self::tokensOf($kind) === self::OfferTokens) {
             return [
                 'person.name' => 'Arjun Mehta',
                 'person.designation' => 'Senior Executive',
@@ -222,6 +223,23 @@ final class Letter
                 .'<p>Your annual pay will be '.$token('offer.annual_pay').'. We would like you to join us on '
                 .$token('person.joining_date').'.</p>'
                 .'<p>Please accept or decline this offer through the link we have sent you.</p>'
+                .'<p>Yours sincerely,<br>For '.$token('company.name').'</p>',
+            // The four items the labour code's Central Rules list: wages, designation, social
+            // security and the nature of the duties. No Aadhaar token (P7).
+            IssuedDocument::AppointmentLetter => '<p>'.$token('letter.issued_on').'</p>'
+                .'<p>'.$token('person.name').'</p>'
+                .'<h3>Letter of appointment</h3>'
+                .'<p>Dear '.$token('person.name').',</p>'
+                .'<p>Further to your acceptance of our offer, we are pleased to appoint you as '
+                .$token('person.designation').' at '.$token('company.name').' from '.$token('person.joining_date')
+                .'. You will be based at our '.$token('person.office').' and will report to '
+                .$token('person.reports_to').'.</p>'
+                .'<p><strong>Wages.</strong> Your annual pay will be '.$token('offer.annual_pay').', paid monthly.</p>'
+                .'<p><strong>Nature of duties.</strong> The duties of your role as '.$token('person.designation')
+                .', as your reporting manager explains them to you, and other work reasonably given to you.</p>'
+                .'<p><strong>Social security.</strong> You will be covered by the provident fund, employees\' state '
+                .'insurance and gratuity, as the law applies to you.</p>'
+                .'<p>Please confirm that you have received this letter through the link we have sent you.</p>'
                 .'<p>Yours sincerely,<br>For '.$token('company.name').'</p>',
         };
     }

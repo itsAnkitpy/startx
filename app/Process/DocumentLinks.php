@@ -77,7 +77,7 @@ final class DocumentLinks
             ProcessCase::query()->whereKey($case->getKey())->lockForUpdate()->first();
 
             $reach = $case->whereToReachThem()
-                ?? throw ProcessRefused::thereIsNowhereToSendTheirDocuments($case->subject?->name ?? 'the person this case is about');
+                ?? throw ProcessRefused::thereIsNowhereToSendTheirDocuments($case->personName() ?? 'the person this case is about');
             $address = $reach['email'];
 
             DocumentLink::query()
@@ -94,8 +94,9 @@ final class DocumentLinks
                 'expires_at' => now()->addHours(StepLink::LastsHours),
             ]);
 
-            // Her page lists every one either way.
-            $documents = $naming === null ? $case->issuedDocuments()->get() : collect([$naming]);
+            // Her page lists every one either way: every one the link answers, which on an
+            // onboarding leaves out the offers, answered on their own step (module 10 step 4).
+            $documents = $naming === null ? $case->documentsOnTheirLink()->get() : collect([$naming]);
 
             // Where it went is in full, as for a step's link: the record a tribunal reads.
             CaseEvent::create([
@@ -147,7 +148,7 @@ final class DocumentLinks
      */
     public function sendByHand(ProcessCase $case, User $by): void
     {
-        $about = $case->subject?->name ?? 'the person this case is about';
+        $about = $case->personName() ?? 'the person this case is about';
 
         // Only what the link answers: an offer waits on its own step (module 10 step 3).
         if (! $case->issuedDocuments()->get()->contains(fn (IssuedDocument $document): bool => $document->waitsOnTheirLink())) {
@@ -356,7 +357,8 @@ final class DocumentLinks
 
             $document->forceFill(['answer' => $answer, 'reason' => $reason, 'answered_at' => now()])->save();
 
-            $about = (string) $case->subject?->name;
+            // A candidate has no account until the onboarding's last step (module 10 step 4).
+            $about = (string) $case->personName();
 
             // Against the address, never a user, as an answer through a step's link is.
             CaseEvent::create([
@@ -387,7 +389,7 @@ final class DocumentLinks
     private function tellWhoeverIssuedIt(ProcessCase $case, IssuedDocument $document, string $about): void
     {
         $issuer = $document->issuedBy;
-        $every = $case->issuedDocuments()->get();
+        $every = $case->documentsOnTheirLink()->get();
         $timezone = $issuer->timezone ?? $case->tenant->timezone;
 
         if ($every->every(fn (IssuedDocument $each): bool => $each->answer !== null)) {

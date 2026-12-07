@@ -424,6 +424,33 @@ class ProcessCase extends Model
     }
 
     /**
+     * The documents the documents link lists and answers: every one issued, but an offer,
+     * which is answered on its own step (module 10 step 4).
+     */
+    public function documentsOnTheirLink(): HasMany
+    {
+        return $this->issuedDocuments()->whereIn('kind', IssuedDocument::kindsAnsweredThroughTheirLink());
+    }
+
+    /**
+     * The joining date while it is still ahead on the company's own calendar, when the
+     * onboarding's account step may not be answered yet (module 10 step 4, P8): the latest
+     * answer, so a revised offer's date stands.
+     */
+    public function joiningDateStillAhead(): ?CarbonImmutable
+    {
+        $joining = $this->answersSoFar()['joining_date'] ?? null;
+
+        if (! is_string($joining) || $joining === '') {
+            return null;
+        }
+
+        $day = CarbonImmutable::parse($joining);
+
+        return CarbonImmutable::now($this->tenant->timezone)->toDateString() < $day->toDateString() ? $day : null;
+    }
+
+    /**
      * The last working day while it is still ahead on the company's own calendar, when the
      * leaver's letters may not be issued yet: a relieving letter handed over before the day
      * it relieves them from closes the exit, and a closed exit's day can no longer be moved.

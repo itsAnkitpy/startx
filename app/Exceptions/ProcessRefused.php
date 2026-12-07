@@ -880,4 +880,51 @@ class ProcessRefused extends RuntimeException
     {
         return new self("An onboarding needs the candidate's personal email and phone, so their links can reach them.");
     }
+
+    /**
+     * The step creating a new employee before their joining date on the company's own
+     * calendar (module 10 step 4), as an exit's letters wait for the last working day.
+     */
+    public static function notBeforeTheJoiningDate(string $about, string $day): self
+    {
+        return new self("{$about}'s account can be created from {$day}, the joining date.");
+    }
+
+    /**
+     * A candidate who is somebody already on the staff, by the same personal email or the
+     * same name and date of birth (Ankit, 7 December 2026).
+     */
+    public static function theyAlreadyWorkHere(string $name): self
+    {
+        return new self("{$name} already works here, with the same personal email or the same name and date of birth. "
+            .'Somebody already on the staff is not onboarded again.');
+    }
+
+    /**
+     * A candidate who worked here before (P8): refused, naming who they were, until a client
+     * asks for rehiring.
+     */
+    public static function theyWorkedHereBefore(string $name, ?string $until): self
+    {
+        return new self("{$name} worked here before".($until === null ? '' : ", until {$until}")
+            .', with the same personal email or the same name and date of birth. Rehiring somebody is not possible yet.');
+    }
+
+    /** A new employee's work email that is not an email address at all. */
+    public static function notAWorkEmail(string $typed): self
+    {
+        return new self('"'.$typed.'" is not an email address. The new employee signs in with their work email.');
+    }
+
+    /** A new employee's work email that another person here already signs in with. */
+    public static function thatWorkEmailIsTaken(string $email, string $name): self
+    {
+        return new self("{$email} is already {$name}'s work email. Each person here signs in with their own.");
+    }
+
+    /** A new employee's code that another person here already holds. */
+    public static function thatEmployeeCodeIsTaken(string $code, string $name): self
+    {
+        return new self("{$code} is already {$name}'s employee code.");
+    }
 }

@@ -284,9 +284,10 @@ it('finishes an exit for somebody whose only role is the starter Employee role, 
         $deepaks = theOpenExitOf('deepak');
         $engine = new CaseEngine;
 
-        // Every company created from the platform screen gets it; Meridian's demo does not.
+        // Every company created from the platform screen gets it, and Meridian's demo too
+        // since its onboarding gives it to a new employee (module 10 step 4).
         RoleAssignment::query()->create([
-            'role_id' => Role::factory()->create(['key' => Role::EmployeeKey, 'name' => 'Employee'])->getKey(),
+            'role_id' => Role::query()->where('key', Role::EmployeeKey)->sole()->getKey(),
             'user_id' => hereAtMeridian('deepak')->getKey(),
             'org_unit_id' => null,
             'includes_descendants' => false,

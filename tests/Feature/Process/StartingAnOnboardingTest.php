@@ -317,7 +317,10 @@ it('frees a position once its onboarding is turned down', function () {
     });
 
     TenantContext::run($this->meridian, function () use ($token) {
-        Livewire::test(AnswerThroughALink::class, ['token' => $token])->call('answer', 'approved')->assertHasNoErrors();
+        Livewire::test(AnswerThroughALink::class, ['token' => $token])
+            ->set('answers.date_of_birth', '1998-05-14')
+            ->call('answer', 'approved')
+            ->assertHasNoErrors();
 
         $asha = ProcessCase::query()->whereNotNull('hiring_request_id')->sole();
         (new CaseEngine)->decide($asha, 3, 'rejected', whoMayHire('rakesh'), [], 'Not the right fit for nights.');
@@ -369,6 +372,7 @@ it('shows the candidate their email and phone back, and later links go to the co
             ->assertSeeHtml('>Send</button>')
             ->set('answers.personal_email', 'asha.verma@personal.example')
             ->set('answers.personal_phone', '+91 98100 00002')
+            ->set('answers.date_of_birth', '1998-05-14')
             ->call('answer', 'approved')
             ->assertHasNoErrors()
             ->assertSee('your answer is recorded');

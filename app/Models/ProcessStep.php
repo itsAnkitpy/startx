@@ -113,6 +113,15 @@ class ProcessStep extends Model
     }
 
     /**
+     * Whether approving this step creates the person an onboarding is about, as its completion
+     * actions say: `[{"create": "person"}]` (module 10 step 4, P8).
+     */
+    public function createsThePerson(): bool
+    {
+        return in_array('person', array_column((array) $this->on_complete, 'create'), true);
+    }
+
+    /**
      * The one earlier step this step sends a case back to, as its completion actions name it:
      * `[{"send_back_to": 3}]`, HR verification sending a dispute to the manager's review (module
      * 10 step 3). Null lets it go back to any earlier step the case needed.
