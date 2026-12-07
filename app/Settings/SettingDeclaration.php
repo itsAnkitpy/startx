@@ -29,8 +29,11 @@ final readonly class SettingDeclaration
      * them apart on a question: nothing about a plain number says whether it is rupees or
      * a count of laptops, and only one of the two is shown with a currency in front of it.
      * It arrived with the first switch that holds money, module 05's salary threshold.
+     *
+     * A person is kept by their account's number, as module 03's stand-in always was, and
+     * is its own kind so the screen offers names rather than a box for that number.
      */
-    public const Types = ['boolean', 'integer', 'money', 'text'];
+    public const Types = ['boolean', 'integer', 'money', 'text', 'person'];
 
     /**
      * The kinds a "greater than" or "less than" can be written against. Read by module
@@ -113,6 +116,7 @@ final readonly class SettingDeclaration
             // product that had one.
             'money' => is_int($value) ? null : "must be a whole number of rupees, and this is {$found}.",
             'text' => is_string($value) ? null : "must be text, and this is {$found}.",
+            'person' => is_int($value) ? null : "must be a person's account number, and this is {$found}.",
         };
     }
 }

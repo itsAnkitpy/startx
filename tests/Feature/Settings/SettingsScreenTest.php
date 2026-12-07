@@ -8,6 +8,7 @@ use App\Models\ProcessTemplate;
 use App\Models\Tenant;
 use App\Models\TenantSetting;
 use App\Models\User;
+use App\Process\AssigneeResolver;
 use App\Settings\SettingDeclaration;
 use App\Settings\Settings;
 use App\Tenancy\TenantContext;
@@ -110,6 +111,32 @@ it('refuses a figure the switch own rule rejects, under the box it belongs to', 
             ->assertHasFormErrors(['hiring_director_threshold']);
 
         expect(TenantSetting::query()->where('key', 'hiring_director_threshold')->count())->toBe(0);
+    });
+});
+
+it('offers who picks up a step nobody holds by name, never somebody switched off, and keeps who was picked', function () {
+    $meridian = meridianSeeded();
+
+    TenantContext::run($meridian, function () {
+        $rakesh = meridiansPersonCalled('rakesh');
+        $rohit = meridiansPersonCalled('rohit');
+        $rohit->forceFill(['active' => false])->save();
+
+        $page = Livewire::actingAs(meridiansPersonCalled('chandni'))->test(CompanySettings::class)
+            ->assertFormFieldExists(AssigneeResolver::StandInSetting, fn ($field): bool => $field->getOptions()[$rakesh->getKey()] === 'Rakesh Menon'
+                && ! array_key_exists($rohit->getKey(), $field->getOptions()));
+
+        $page->fillForm([AssigneeResolver::StandInSetting => (string) $rohit->getKey()])
+            ->call('save')
+            ->assertHasFormErrors([AssigneeResolver::StandInSetting => 'That person no longer works here. Choose somebody else, or clear the box.']);
+
+        $page->fillForm([AssigneeResolver::StandInSetting => (string) $rakesh->getKey()])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        app(Settings::class)->forget();
+
+        expect(app(Settings::class)->get(AssigneeResolver::StandInSetting))->toBe($rakesh->getKey());
     });
 });
 

@@ -718,7 +718,7 @@ it('closes an exit at once when every step on it is skipped', function () {
         expect(whoseTurn($case->fresh()))->toBe([]);
         expect($case->fresh()->state)->toBe(ProcessCase::Closed);
 
-        expect(CaseEvent::query()->where('case_id', $case->getKey())->pluck('type')->all())
+        expect(CaseEvent::query()->where('case_id', $case->getKey())->orderBy('id')->pluck('type')->all())
             ->toBe(['case_opened', 'case_closed']);
     });
 });

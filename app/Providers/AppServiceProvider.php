@@ -137,7 +137,7 @@ class AppServiceProvider extends ServiceProvider
         Settings::declare(new SettingDeclaration(
             key: AssigneeResolver::StandInSetting,
             label: 'Who picks up a step nobody holds',
-            type: 'integer',
+            type: 'person',
             default: null,
             rule: 'nullable|integer|min:1',
             help: 'Who holds a step when nobody holds the role it asked for. Left unset, such a step '

@@ -9,6 +9,7 @@ use App\Settings\SettingDeclaration;
 use App\Settings\Settings;
 use BackedEnum;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
@@ -135,7 +136,7 @@ class CompanySettings extends Page
      * checks it on the way in — that is the guard every write passes through, including a
      * seeder's — and this is what makes the refusal readable when it comes from here.
      */
-    private function controlFor(SettingDeclaration $declaration): TextInput|Toggle
+    private function controlFor(SettingDeclaration $declaration): TextInput|Toggle|Select
     {
         $control = match ($declaration->type) {
             'boolean' => Toggle::make($declaration->key),
@@ -144,6 +145,13 @@ class CompanySettings extends Page
             'money' => TextInput::make($declaration->key)->integer()->prefix('₹'),
             'integer' => TextInput::make($declaration->key)->integer(),
             'text' => TextInput::make($declaration->key),
+            // Somebody working here, by name. One switched off since being chosen is no
+            // longer offered, so saving asks for somebody else rather than keeping them.
+            'person' => Select::make($declaration->key)
+                ->options(fn (): array => User::query()->where('active', true)->orderBy('first_name')->get()
+                    ->mapWithKeys(fn (User $person): array => [$person->getKey() => $person->name])->all())
+                ->searchable()
+                ->validationMessages(['in' => 'That person no longer works here. Choose somebody else, or clear the box.']),
         };
 
         return $control
@@ -170,7 +178,7 @@ class CompanySettings extends Page
         }
 
         return match ($declaration->type) {
-            'integer', 'money' => (int) $typed,
+            'integer', 'money', 'person' => (int) $typed,
             'text' => (string) $typed,
         };
     }

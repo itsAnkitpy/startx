@@ -50,6 +50,7 @@ final readonly class PublishCheck
     private const SettingKinds = [
         'boolean' => 'true or false',
         'text' => 'text',
+        'person' => 'a person',
     ];
 
     /**
