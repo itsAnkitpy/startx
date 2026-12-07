@@ -111,6 +111,21 @@ class ProcessStepFactory extends Factory
         return $this->state(['on_complete' => array_map(fn (string $kind): array => ['issue' => $kind], $kinds)]);
     }
 
+    /**
+     * A link step showing the latest document of this kind and answering it: approving accepts
+     * it, sending back declines it to the step that issued it.
+     */
+    public function answering(string $kind): static
+    {
+        return $this->state(['on_complete' => [['answer' => $kind]]]);
+    }
+
+    /** A step that sends a case back only to this earlier step, as HR verification does to the manager's review. */
+    public function sendingBackTo(int $sequence): static
+    {
+        return $this->state(['on_complete' => [['send_back_to' => $sequence]]]);
+    }
+
     /** What this step's actor may choose. */
     public function offering(string ...$outcomes): static
     {
@@ -168,6 +183,15 @@ class ProcessStepFactory extends Factory
         }
 
         return $this->state(['assignee_rule' => $rule]);
+    }
+
+    /**
+     * The manager a case with nobody as its subject names in its own answers, then the line
+     * above them: a candidate's "Reports to" (module 10 step 3).
+     */
+    public function heldByTheManagerNamedIn(string $question): static
+    {
+        return $this->state(['assignee_rule' => ['kind' => 'reporting_manager', 'manager_from' => $question]]);
     }
 
     /** Holders of a role anywhere in the client company. */

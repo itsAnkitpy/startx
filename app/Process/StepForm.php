@@ -5,6 +5,7 @@ namespace App\Process;
 use App\Exceptions\ProcessRefused;
 use App\Models\Designation;
 use App\Models\FormField;
+use App\Models\Office;
 use App\Models\OrgUnit;
 use App\Models\ProcessCase;
 use App\Models\ProcessStep;
@@ -205,7 +206,7 @@ class StepForm
     /**
      * The rows a picker offers, as `id => name`.
      *
-     * Only the three picker questions have any, and each reads the client's own table.
+     * Only the four picker questions have any, and each reads the client's own table.
      * The tenant wall does the scoping, so this is the client's own people, their own
      * departments and their own designations without a word here saying so.
      *
@@ -218,9 +219,11 @@ class StepForm
     public function optionsFor(FormField $field): array
     {
         return match ($field->type) {
-            FormField::UserPicker => User::query()->orderBy('name')->pluck('name', 'id')->all(),
+            FormField::UserPicker => User::everybodyHere(),
             FormField::OrgUnitPicker => OrgUnit::query()->orderBy('name')->pluck('name', 'id')->all(),
             FormField::DesignationPicker => Designation::query()->where('active', true)
+                ->orderBy('name')->pluck('name', 'id')->all(),
+            FormField::OfficePicker => Office::query()->where('active', true)
                 ->orderBy('name')->pluck('name', 'id')->all(),
             default => [],
         };
@@ -240,6 +243,7 @@ class StepForm
             FormField::UserPicker => User::query()->find($id)?->name,
             FormField::OrgUnitPicker => OrgUnit::query()->find($id)?->name,
             FormField::DesignationPicker => Designation::query()->find($id)?->name,
+            FormField::OfficePicker => Office::query()->find($id)?->name,
             default => null,
         };
     }
@@ -612,6 +616,7 @@ class StepForm
             FormField::UserPicker => ['integer', Rule::exists('users', 'id')],
             FormField::OrgUnitPicker => ['integer', Rule::exists('org_units', 'id')],
             FormField::DesignationPicker => ['integer', Rule::exists('designations', 'id')],
+            FormField::OfficePicker => ['integer', Rule::exists('offices', 'id')],
             // The kind is read off the file's own contents, never off its name.
             // Laravel's `mimes` rule looks at what the file is and asks which extension
             // that kind uses; `extensions` would read the name the browser sent, which

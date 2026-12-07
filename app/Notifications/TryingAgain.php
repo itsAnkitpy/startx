@@ -97,7 +97,7 @@ final class TryingAgain
             'template_key' => TemplateCatalogue::LinkToAnswerAStep,
             'channel' => NotificationDelivery::Email,
             // The subject line the link would have gone out with.
-            'subject' => $case->tenant->name.' — '.$step->step->name,
+            'subject' => $case->tenant->name.' — '.$step->step->nameForTheirLink(),
             'body' => $why,
             'status' => NotificationDelivery::Undelivered,
             'failure_reason' => $why,

@@ -166,6 +166,7 @@
         @case (\App\Models\FormField::UserPicker)
         @case (\App\Models\FormField::OrgUnitPicker)
         @case (\App\Models\FormField::DesignationPicker)
+        @case (\App\Models\FormField::OfficePicker)
             {{-- A list of the client's own rows, never free text. Free text is what turns
                  one designation into "Sr. Manager", "Senior Manager" and "Sr Manager"
                  inside a year, at which point no report works. --}}

@@ -159,17 +159,26 @@ final class AssigneeResolver
             return new Collection;
         }
 
-        $subjectId = $case->subject_user_id === null ? null : (int) $case->subject_user_id;
+        // The person the case is about never acts on it. Nor does whoever started an onboarding,
+        // which has nobody as its subject while it runs, at any step but the first, which is
+        // theirs: nobody approves an onboarding they started, covers and late steps included
+        // (Ankit, 7 December 2026; SAP SuccessFactors' four-eyes setting and Oracle APEX's
+        // default refuse the same).
+        $passedOverId = match (true) {
+            $case->subject_user_id !== null => (int) $case->subject_user_id,
+            $case->template->subject_kind === 'candidate' && ($step->assignee_rule['kind'] ?? null) !== 'initiator' => $case->initiated_by === null ? null : (int) $case->initiated_by,
+            default => null,
+        };
 
-        $people = $this->nearestLevelThatCanAct($case, (array) $step->assignee_rule, $subjectId)
-            ?? $this->theStandIn($case, $step, $subjectId);
+        $people = $this->nearestLevelThatCanAct($case, (array) $step->assignee_rule, $passedOverId)
+            ?? $this->theStandIn($case, $step, $passedOverId);
 
         if (! $itsTimeHasRunOut) {
             return $people;
         }
 
         return $people
-            ->concat($this->whoItEscalatesTo($case, $step, $subjectId))
+            ->concat($this->whoItEscalatesTo($case, $step, $passedOverId))
             ->unique(fn (User $person) => (int) $person->getKey())
             ->values();
     }
@@ -189,7 +198,7 @@ final class AssigneeResolver
      *
      * @return Collection<int, User>
      */
-    private function whoItEscalatesTo(ProcessCase $case, ProcessStep $step, ?int $subjectId): Collection
+    private function whoItEscalatesTo(ProcessCase $case, ProcessStep $step, ?int $passedOverId): Collection
     {
         $rule = (array) ($step->escalate_to ?? []);
 
@@ -197,7 +206,7 @@ final class AssigneeResolver
             return new Collection;
         }
 
-        return $this->nearestLevelThatCanAct($case, $rule, $subjectId) ?? new Collection;
+        return $this->nearestLevelThatCanAct($case, $rule, $passedOverId) ?? new Collection;
     }
 
     /**
@@ -207,12 +216,12 @@ final class AssigneeResolver
      * @param  array<string, mixed>  $rule
      * @return Collection<int, User>|null
      */
-    private function nearestLevelThatCanAct(ProcessCase $case, array $rule, ?int $subjectId): ?Collection
+    private function nearestLevelThatCanAct(ProcessCase $case, array $rule, ?int $passedOverId): ?Collection
     {
         return $this->firstLevelWithAnybody(
             $this->levelsFor($case, $rule),
             (string) $case->template->key,
-            $subjectId,
+            $passedOverId,
         );
     }
 
@@ -232,13 +241,13 @@ final class AssigneeResolver
      * @param  iterable<int, list<int>>  $levels
      * @return Collection<int, User>|null
      */
-    private function firstLevelWithAnybody(iterable $levels, string $processKey, ?int $subjectId): ?Collection
+    private function firstLevelWithAnybody(iterable $levels, string $processKey, ?int $passedOverId): ?Collection
     {
         foreach ($levels as $level) {
             $people = $this->withWhoeverIsCoveringThem(
-                $this->whichOfThemCanAct($level, $subjectId),
+                $this->whichOfThemCanAct($level, $passedOverId),
                 $processKey,
-                $subjectId,
+                $passedOverId,
             );
 
             if ($people->isNotEmpty()) {
@@ -317,7 +326,9 @@ final class AssigneeResolver
     private function levelsFor(ProcessCase $case, array $rule): iterable
     {
         return match ($rule['kind'] ?? null) {
-            'reporting_manager' => $this->reportingLineAbove($case->subject_user_id),
+            'reporting_manager' => $case->subject_user_id === null && isset($rule['manager_from'])
+                ? $this->theManagerTheCaseNamed($case, (string) $rule['manager_from'])
+                : $this->reportingLineAbove($case->subject_user_id),
             'initiator' => $case->initiated_by === null ? [] : [[(int) $case->initiated_by]],
             'initiators_manager' => $this->reportingLineAbove($case->initiated_by),
             'role_in_scope' => $this->holdersOfARoleUpTheTree($case, $rule),
@@ -510,6 +521,46 @@ final class AssigneeResolver
     }
 
     /**
+     * The manager a case with nobody as its subject names in its own answers, then the line
+     * above them: a candidate's "Reports to", picked when the onboarding started (module 10
+     * step 3).
+     *
+     * The same shape as {@see self::theDepartmentTheCaseNamed()}: the step's rule carries the
+     * name of the answer, so nothing here knows what an onboarding is.
+     *
+     * **Never the person who started the case**, at any level, on any process. A starter who
+     * names themselves is passed over for their own manager. On an onboarding
+     * {@see self::resolve()} passes them over at every later step as well; this keeps it true
+     * on any other process that takes its manager from an answer.
+     *
+     * @return iterable<int, list<int>>
+     */
+    private function theManagerTheCaseNamed(ProcessCase $case, string $question): iterable
+    {
+        $answer = $case->answersSoFar()[$question] ?? null;
+
+        // The client's own people and nothing else, as for a department: row-level security
+        // is on the table.
+        $managerId = is_numeric($answer) ? User::query()->whereKey((int) $answer)->value('id') : null;
+
+        if ($managerId === null) {
+            return;
+        }
+
+        $starter = [(int) $case->initiated_by];
+
+        if ([(int) $managerId] !== $starter) {
+            yield [(int) $managerId];
+        }
+
+        foreach ($this->reportingLineAbove($managerId) as $level) {
+            if ($level !== $starter) {
+                yield $level;
+            }
+        }
+    }
+
+    /**
      * A key for something remembered, stamped with the client company in scope.
      */
     private function forThisCompany(string $key): string
@@ -537,16 +588,17 @@ final class AssigneeResolver
      * treated as vacant, and needs no repairing anywhere: resolution runs on read, so a
      * dead account simply stops appearing. And the person a case is about is never one of
      * its approvers, however they were found — a clearance somebody grants themselves on
-     * their own exit is the one signature this product cannot afford to record.
+     * their own exit is the one signature this product cannot afford to record. Nor is
+     * whoever started an onboarding: {@see self::resolve()} says which person is passed over.
      *
      * @param  list<int>  $candidateIds
      * @return Collection<int, User>
      */
-    private function whichOfThemCanAct(array $candidateIds, ?int $subjectId): Collection
+    private function whichOfThemCanAct(array $candidateIds, ?int $passedOverId): Collection
     {
         $candidateIds = array_values(array_unique(array_filter(
             array_map('intval', $candidateIds),
-            fn (int $id) => $id !== $subjectId,
+            fn (int $id) => $id !== $passedOverId,
         )));
 
         if ($candidateIds === []) {
@@ -555,7 +607,7 @@ final class AssigneeResolver
 
         sort($candidateIds);
 
-        $answer = $this->peopleWhoCanAct[$this->forThisCompany(implode(',', $candidateIds).'|'.($subjectId ?? '-'))] ??= User::query()
+        $answer = $this->peopleWhoCanAct[$this->forThisCompany(implode(',', $candidateIds).'|'.($passedOverId ?? '-'))] ??= User::query()
             ->whereIn('id', $candidateIds)
             ->where('active', true)
             ->orderBy('id')
@@ -595,7 +647,7 @@ final class AssigneeResolver
      * @param  Collection<int, User>  $people
      * @return Collection<int, User>
      */
-    private function withWhoeverIsCoveringThem(Collection $people, string $processKey, ?int $subjectId): Collection
+    private function withWhoeverIsCoveringThem(Collection $people, string $processKey, ?int $passedOverId): Collection
     {
         if ($people->isEmpty()) {
             return $people;
@@ -623,7 +675,7 @@ final class AssigneeResolver
 
         $away = $people->keyBy(fn (User $person) => (int) $person->getKey());
 
-        $standingIn = $this->whichOfThemCanAct($covers->pluck('delegate_id')->all(), $subjectId)
+        $standingIn = $this->whichOfThemCanAct($covers->pluck('delegate_id')->all(), $passedOverId)
             ->reject(fn (User $delegate) => $away->has((int) $delegate->getKey()))
             ->each(function (User $delegate) use ($covers, $away): void {
                 // Whose queue this is. Somebody covering two people at once is answered by
@@ -651,13 +703,13 @@ final class AssigneeResolver
      *
      * @return Collection<int, User>
      */
-    private function theStandIn(ProcessCase $case, ProcessStep $step, ?int $subjectId): Collection
+    private function theStandIn(ProcessCase $case, ProcessStep $step, ?int $passedOverId): Collection
     {
         $configured = app(Settings::class)->get(self::StandInSetting);
 
         $standIn = $this->whichOfThemCanAct(
             $configured === null ? [] : [(int) $configured],
-            $subjectId,
+            $passedOverId,
         );
 
         $this->warnOnce($case, $step, $standIn->first());

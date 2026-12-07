@@ -5,9 +5,11 @@ namespace App\Filament\Pages;
 use App\Exceptions\ProcessRefused;
 use App\Filament\Pages\Concerns\DrawsAStepsForm;
 use App\Models\FormField;
+use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
 use App\Process\AvailableStep;
 use App\Process\CaseEngine;
+use App\Process\DocumentLinks;
 use App\Process\StepForm;
 use App\Process\StepLink;
 use Illuminate\Contracts\View\View;
@@ -47,6 +49,9 @@ class AnswerThroughALink extends Component
      */
     public array $answers = [];
 
+    /** Why an offer is declined, on a step that answers a document (module 10 step 3, P6). */
+    public string $reason = '';
+
     #[Locked]
     public bool $answered = false;
 
@@ -83,10 +88,24 @@ class AnswerThroughALink extends Component
     {
         $this->resetErrorBag();
 
-        $this->checkedAgainstTheForm($this->waiting()->step, 'answers', $outcome === 'approved');
+        $step = $this->waiting()->step;
+
+        $this->checkedAgainstTheForm($step, 'answers', $outcome === 'approved');
+
+        // Under its own box, in the engine's own words; the engine asks again.
+        $declining = $outcome === 'sent_back' && $step->answers() !== null;
+
+        if ($declining && mb_strlen(trim($this->reason)) < DocumentLinks::ReasonAtLeast) {
+            $this->addError('reason', ProcessRefused::aDeclineNeedsAReason(
+                strtolower(IssuedDocument::nameOf($step->answers())),
+                DocumentLinks::ReasonAtLeast,
+            )->getMessage());
+
+            return;
+        }
 
         try {
-            (new CaseEngine)->decideThroughALink($this->token, $outcome, $this->answers);
+            (new CaseEngine)->decideThroughALink($this->token, $outcome, $this->answers, $declining ? $this->reason : null);
         } catch (ProcessRefused $refused) {
             $this->addError('refused', $refused->getMessage());
 
@@ -123,10 +142,16 @@ class AnswerThroughALink extends Component
 
     public function render(): View
     {
+        $step = $this->waiting()->step;
+        $shows = $step->answers();
+
         return view('step-link-form', $this->answered ? [] : [
             'case' => $this->waiting()->case,
-            'step' => $this->waiting()->step,
+            'step' => $step,
             'questions' => $this->questions(),
+            // The one document the step shows, the latest of its kind, opened through this link.
+            'document' => $shows === null ? null : $this->waiting()->case->issuedDocuments()
+                ->where('kind', $shows)->reorder('id', 'desc')->first(),
         ]);
     }
 }

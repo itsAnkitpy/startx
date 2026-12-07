@@ -90,6 +90,13 @@ class ProcessCase extends Model
     public const ContactDetails = [self::PersonalEmail, self::PersonalPhone];
 
     /**
+     * Where a candidate will work, picked when their onboarding starts (module 10 step 3): the
+     * office whose calendar the onboarding's deadlines count against, and the one its offer
+     * names.
+     */
+    public const CandidateOffice = 'office';
+
+    /**
      * How somebody's employment ended, in the words a client reads. A fixed list rather
      * than the client's own reasons for leaving, because the gratuity rule reads these
      * words and the law has no others; the database refuses anything else.
@@ -209,6 +216,12 @@ class ProcessCase extends Model
         return $this->belongsTo(EmploymentRecord::class, 'subject_employment_record_id');
     }
 
+    /** The approved hiring request an onboarding was started from (module 10 step 2). */
+    public function hiringRequest(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'hiring_request_id');
+    }
+
     public function initiatedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'initiated_by');
@@ -255,11 +268,54 @@ class ProcessCase extends Model
      * the engine deciding which steps a case still wants, and the rule that sends a
      * hiring approval to the department the request itself named.
      *
+     * **An onboarding reads the hiring request it was started from beneath its own answers**
+     * (module 10 step 3): its department, designation and budget are the request's, so its
+     * approvals go to the department the request named, and an answer of its own with the
+     * same name, such as the pay HR types on the offer, wins. The request has closed, so
+     * what is read from it no longer changes.
+     *
      * @return array<string, mixed>
      */
     public function answersSoFar(): array
     {
-        return $this->liveSteps->sortBy('sequence')->pluck('payload')->collapse()->all();
+        $own = $this->liveSteps->sortBy('sequence')->pluck('payload')->collapse()->all();
+
+        return $this->hiring_request_id === null ? $own : [...$this->hiringRequest->answersSoFar(), ...$own];
+    }
+
+    /** Whoever the case is about, by name: the person, or the candidate before there is one. */
+    public function personName(): ?string
+    {
+        return $this->subject?->name ?? $this->candidateName();
+    }
+
+    /**
+     * The calendar every clock on this case counts against: the office the person it is about
+     * worked in, read through the job row the case is pinned to, or the office a candidate was
+     * picked for (module 10 step 3).
+     *
+     * The subject's office and not the office of whoever holds a step. A step counted against
+     * its holder's calendar is due one date while nobody has claimed it and another the moment
+     * somebody does, so a step's target is the same date whoever is holding it.
+     *
+     * Null on a case about nobody, or a candidate with no office picked. Those get no step
+     * targets at all, and inventing a fallback calendar would be answering module 05's question
+     * for them.
+     */
+    public function calendar(): ?Office
+    {
+        $record = $this->subjectEmploymentRecord;
+
+        if ($record instanceof EmploymentRecord) {
+            return $record->office;
+        }
+
+        // With its holidays, which the clocks read through the relation for every date they
+        // ask about. ponytail: two reads per onboarding outside the list's own loading; load
+        // the offices with the list when a queue of many onboardings is measured slow.
+        $office = $this->template->subject_kind === 'candidate' ? ($this->answersSoFar()[self::CandidateOffice] ?? null) : null;
+
+        return is_numeric($office) ? Office::query()->with('holidays')->find((int) $office) : null;
     }
 
     /**

@@ -6,14 +6,16 @@ use App\Exceptions\ProcessRefused;
 use App\Filament\Pages\AnswerThroughALink;
 use App\Process\StepLink;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * Two of the three things somebody with no account can do: look at the step they were
- * sent, and ask for a new link when the one they have has stopped working. Answering it is
- * {@see AnswerThroughALink}, the form on the page this draws.
+ * What somebody with no account can do besides answering: look at the step they were sent,
+ * open the document it shows, and ask for a new link when the one they have has stopped
+ * working. Answering it is {@see AnswerThroughALink}, the form on the page this draws.
  *
  * There is no account and no queue behind any of it. The token in the address is the
- * entire permission and every one of the three checks it again on the server — this class
+ * entire permission and every one of these checks it again on the server — this class
  * holds no rule of its own, it only chooses which page to draw.
  *
  * A refusal that means the link is finished is drawn on the same page a wrong company
@@ -46,6 +48,43 @@ class StepLinkController extends Controller
             'case' => $waiting->case,
             'step' => $waiting->step,
         ]);
+    }
+
+    /**
+     * The document the step shows, such as a candidate's offer (module 10 step 3, P6): the
+     * latest of its kind on the link's own case, exactly as stored, found from the case and
+     * never from the request. Opening it costs no open, as on the documents link, and the
+     * link is checked as for an answer.
+     */
+    public function document(string $token, StepLink $links): Response|StreamedResponse
+    {
+        $link = $links->find($token);
+
+        if ($link === null) {
+            return $this->refused(ProcessRefused::thatLinkNoLongerOpens()->getMessage());
+        }
+
+        try {
+            $waiting = $links->stepItAnswers($link);
+        } catch (ProcessRefused $refused) {
+            return $this->refused($refused->getMessage(), $token);
+        }
+
+        $kind = $waiting->step->answers();
+        $document = $kind === null ? null : $waiting->case->issuedDocuments()->where('kind', $kind)->reorder('id', 'desc')->first();
+
+        abort_if($document === null, 404);
+
+        return Storage::disk($document->disk)->response(
+            $document->path,
+            // A slash is refused in a file name, and a name can carry one ("d/o").
+            str_replace(['/', '\\'], '-', $document->name().', '.$waiting->case->personName().'.pdf'),
+            [
+                'Content-Type' => 'application/pdf',
+                'X-Content-Type-Options' => 'nosniff',
+            ],
+            'inline',
+        );
     }
 
     /**

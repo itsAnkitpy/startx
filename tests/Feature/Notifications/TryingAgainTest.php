@@ -427,11 +427,14 @@ it('shows a link with nowhere to go as could not be sent, tells whoever raised t
             ->and(retryMailTo('chandni@meridian.test'))->toContain(retryNoticesAbout($deepaks)->sole()->body)
             ->and(retryNoticesAbout($deepaks)->sole()->body)->toContain('We could not send "A link to answer one step" to Deepak Iyer (no address on record).');
 
-        // Never tried again: nothing changes until somebody fills the address in.
+        // Never tried again: nothing changes until somebody fills the address in. Only his:
+        // Anjali's seeded exit has waited on her link for days, so the pass sends her a fresh
+        // one (module 10 step 3, P9).
         retryPassAt('2026-11-16 09:05');
         retryPassAt('2026-11-16 09:35');
 
-        expect(NotificationDelivery::query()->where('template_key', TemplateCatalogue::LinkToAnswerAStep)->count())->toBe(1)
+        expect(NotificationDelivery::query()->where('case_id', $deepaks->getKey())
+            ->where('template_key', TemplateCatalogue::LinkToAnswerAStep)->count())->toBe(1)
             ->and(retryNoticesAbout($deepaks))->toHaveCount(1);
 
         Livewire::actingAs($chandni)->test(ViewCase::class, ['record' => $deepaks->getKey()])

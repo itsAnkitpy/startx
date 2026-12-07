@@ -2,17 +2,21 @@
 
 use App\Models\FormField;
 use App\Models\IssuedDocument;
+use App\Models\Office;
 use App\Models\ProcessCase;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Process\CaseEngine;
+use App\Process\Onboarding;
 use App\Tenancy\Rls;
 use App\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
+use Database\Seeders\MeridianSeeder;
 use Database\Seeders\VertexSeeder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -332,4 +336,62 @@ function atVertexsAddress(string $path): string
 function issuedOnNehasExit(string $kind): IssuedDocument
 {
     return IssuedDocument::query()->where('case_id', nehasExitAtVertex()->getKey())->where('kind', $kind)->sole();
+}
+
+/*
+|--------------------------------------------------------------------------
+| Asha joining Meridian (module 10)
+|--------------------------------------------------------------------------
+|
+| Shared by the tests of starting her onboarding and of its approvals and offer, each of
+| which seeds Meridian first: one hiring request already approved for one position at the
+| Shimla branch, raised by Anjali, Rakesh and Priya HR heads over Shimla.
+|
+*/
+
+function whoMayHire(string $first): User
+{
+    return User::query()->where('work_email', $first.'@meridian.test')->sole();
+}
+
+/** The seeded hiring request already approved. */
+function theApprovedRequest(): ProcessCase
+{
+    return ProcessCase::query()->whereRelation('template', 'key', Onboarding::HiringRequest)
+        ->whereNotNull('closed_at')->sole();
+}
+
+/** What whoever starts it types about the candidate, who will work at Shimla under Rakesh. */
+function aCandidate(array $over = []): array
+{
+    return [
+        'first_name' => 'Asha',
+        'last_name' => 'Verma',
+        'personal_email' => 'asha@personal.example',
+        'personal_phone' => '+91 98100 00001',
+        'joining_date' => now()->addMonth()->format('Y-m-d'),
+        'office' => Office::query()->where('name', 'Shimla office')->value('id'),
+        'reports_to' => whoMayHire('rakesh')->getKey(),
+        ...$over,
+    ];
+}
+
+/**
+ * The token in the last link emailed to this address, read off the mailer the tests use.
+ */
+function theLastLinkSentTo(string $address): ?string
+{
+    $sent = Mail::mailer()->getSymfonyTransport()->messages()
+        ->filter(fn ($message) => $message->getEnvelope()->getRecipients()[0]->getAddress() === $address)
+        ->map(fn ($message) => (string) $message->getOriginalMessage()->getTextBody())
+        ->filter(fn (string $body) => str_contains($body, '/step/'))
+        ->last();
+
+    return $sent === null ? null : (preg_match('#/step/([A-Za-z0-9]+)#', $sent, $found) ? $found[1] : null);
+}
+
+/** That client company's own address, with a path on it. */
+function onMeridiansSite(string $path): string
+{
+    return 'http://'.MeridianSeeder::Slug.'.'.config('tenancy.central_domain').'/'.ltrim($path, '/');
 }

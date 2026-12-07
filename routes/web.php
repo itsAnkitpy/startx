@@ -60,6 +60,7 @@ Route::post('sign-in', function (Request $request) {
 | flood somebody's inbox if it is left open.
 */
 Route::get('step/{token}', [StepLinkController::class, 'show'])->name('step-link');
+Route::get('step/{token}/document', [StepLinkController::class, 'document'])->name('step-link.document');
 Route::post('step/{token}/again', [StepLinkController::class, 'again'])
     ->middleware('throttle:5,60')
     ->name('step-link.again');

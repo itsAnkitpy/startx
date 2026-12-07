@@ -272,7 +272,7 @@ it('refuses a document of a kind nobody issues, at the database', function () {
         DB::table('issued_documents')->insert([
             'tenant_id' => $this->vertex->getKey(),
             'case_id' => nehasExitAtVertex()->getKey(),
-            'kind' => 'offer_letter',
+            'kind' => 'birthday_card',
             'disk' => 'local',
             'path' => 'issued-documents/x.pdf',
             'sha256' => str_repeat('0', 64),

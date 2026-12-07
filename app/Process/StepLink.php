@@ -5,6 +5,7 @@ namespace App\Process;
 use App\Exceptions\ProcessRefused;
 use App\Models\CaseEvent;
 use App\Models\CaseStep;
+use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
 use App\Models\User;
 use App\Notifications\Sender;
@@ -157,9 +158,13 @@ final class StepLink
                 $case,
                 TemplateCatalogue::LinkToAnswerAStep,
                 $case->subject ?? $person,
-                $case->tenant->name.' — '.$step->name,
+                $case->tenant->name.' — '.$step->nameForTheirLink(),
                 $person['name'].",\n\n"
-                    .$case->tenant->name.' needs you to answer one step: '.$step->name.".\n\n"
+                    .($step->answers() === null
+                        ? $case->tenant->name.' needs you to answer one step: '.$step->name.".\n\n"
+                        : $case->tenant->name.' has sent you your '.strtolower(IssuedDocument::nameOf($step->answers()))
+                            .(in_array('sent_back', (array) $step->allowed_outcomes, true) ? ' to accept or decline' : ' to accept')
+                            .".\n\n")
                     .$address."\n\n"
                     .'The link works for the next '.self::LastsHours.' hours and can be opened '
                     .self::Opens." times. If it stops working, it will offer you a new one.\n",

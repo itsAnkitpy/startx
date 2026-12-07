@@ -70,9 +70,9 @@ it('gives each letter a plain starter wording at both demo companies, with nothi
 
         TenantContext::run($company, function () use ($company) {
             $letter = new Letter;
-            $sample = $letter->sampleTokens($company);
 
             foreach (array_keys(Letter::Kinds) as $kind) {
+                $sample = $letter->sampleTokens($company, $kind);
                 $reads = asTheLetterReads($letter->page($sample, LetterSetup::current()->wordingOf($kind)));
 
                 // Every token the starter names is one the letter fills.
@@ -93,7 +93,7 @@ it('fills every token the editor offers, from an exit and for the preview alike'
         $nehasExit = ProcessCase::query()->where('subject_user_id', whoWritesVertexsLetters('neha')->getKey())->sole();
 
         expect(array_keys((new Letter)->tokensFor($nehasExit)))->toEqualCanonicalizing(array_keys(Letter::Tokens))
-            ->and(array_keys((new Letter)->sampleTokens($this->vertex)))->toEqualCanonicalizing(array_keys(Letter::Tokens));
+            ->and(array_keys((new Letter)->sampleTokens($this->vertex, IssuedDocument::RelievingLetter)))->toEqualCanonicalizing(array_keys(Letter::Tokens));
     });
 });
 

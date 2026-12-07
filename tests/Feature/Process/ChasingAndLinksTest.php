@@ -692,7 +692,7 @@ it('links the stylesheet Filament ships, so the page needs no build', function (
     expect(public_path('css/filament/filament/app.css'))->toBeFile();
 });
 
-it('refuses to make live a link step that would list the company own people, departments or job titles', function (string $type, string $named) {
+it('refuses to make live a link step that would list the company own people, departments, job titles or offices', function (string $type, string $named) {
     TenantContext::run($this->meridian, function () use ($type, $named) {
         $form = FormDefinition::factory()->named('handed_over_to', 'Handed over to')->create();
         FormField::factory()->on($form)->at(1)->asking('handed_to', 'Who you handed over to', $type)->create();
@@ -713,4 +713,5 @@ it('refuses to make live a link step that would list the company own people, dep
     'employees' => [FormField::UserPicker, 'employees'],
     'departments' => [FormField::OrgUnitPicker, 'departments'],
     'job titles' => [FormField::DesignationPicker, 'job titles'],
+    'offices' => [FormField::OfficePicker, 'offices'],
 ]);

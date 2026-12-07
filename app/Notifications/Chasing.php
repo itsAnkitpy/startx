@@ -70,6 +70,7 @@ final class Chasing
                 TemplateCatalogue::StepReminderHolder,
                 TemplateCatalogue::StepEscalationManager,
                 TemplateCatalogue::CaseBreachWarning,
+                TemplateCatalogue::LinkToAnswerAStep,
             ])
             ->get(['case_id', 'step_sequence', 'template_key', 'recipient_user_id', 'created_at']);
 
@@ -79,6 +80,7 @@ final class Chasing
 
         return [
             ...$this->stepChases($waiting, $lastSent),
+            ...$this->freshLinksOwed($waiting, $history),
             ...$this->breachWarnings($open, $waiting, $history),
         ];
     }
@@ -98,18 +100,21 @@ final class Chasing
      * The button is disabled while its request runs; add a lock here if that ever proves
      * not enough.
      *
-     * @return Collection<int, User> whoever the chase actually reached the mail server for
+     * A candidate has no account, so whoever a link step is waiting on is named rather than
+     * handed back (module 10 step 3).
+     *
+     * @return list<string> the names of whoever the chase actually reached the mail server for
      *
      * @throws ProcessRefused when there is nobody to chase, everybody has been today, a link has nowhere to go, or not one email went out
      */
-    public function byHand(ProcessCase $case, int $sequence, User $by): Collection
+    public function byHand(ProcessCase $case, int $sequence, User $by): array
     {
         $step = (new AvailableSteps)->for($case)
             ->first(fn (AvailableStep $waiting) => (int) $waiting->step->sequence === $sequence);
 
-        $holders = $step === null ? collect() : $this->whoCanBeChasedBy($step, $by);
+        $names = $step === null ? [] : $this->namesToChase($step, $by);
 
-        if ($step === null || $holders->isEmpty()) {
+        if ($step === null || $names === []) {
             throw ProcessRefused::nobodyToChase($step?->step->name ?? 'that step');
         }
 
@@ -129,21 +134,33 @@ final class Chasing
             ->where('template_key', $byLink ? TemplateCatalogue::LinkToAnswerAStep : TemplateCatalogue::StepNudgeHolder)
             ->whereNotNull('triggered_by')
             ->where('status', '!=', NotificationDelivery::Undelivered)
-            ->where('created_at', '>=', $startOfToday)
-            ->pluck('recipient_user_id')
-            ->map(fn (mixed $id) => (int) $id)
-            ->all();
+            ->where('created_at', '>=', $startOfToday);
 
-        $notYet = $holders->reject(fn (User $person) => in_array((int) $person->getKey(), $chasedToday, true))->values();
+        // A link step waits on one person, by address: chased once today is chased.
+        if ($byLink) {
+            if ($chasedToday->exists()) {
+                throw ProcessRefused::alreadyChasedToday($step->step->name, $names);
+            }
 
-        if ($notYet->isEmpty()) {
-            throw ProcessRefused::alreadyChasedToday($step->step->name, $holders->pluck('name')->all());
+            if ($this->aFreshLink($case, $sequence, $by)?->status !== NotificationDelivery::Sent) {
+                throw ProcessRefused::chaseDidNotGo($step->step->name, $names);
+            }
+
+            return $names;
         }
 
-        $chased = collect();
+        $holders = $this->whoCanBeChasedBy($step, $by);
+        $alreadyChased = $chasedToday->pluck('recipient_user_id')->map(fn (mixed $id) => (int) $id)->all();
+        $notYet = $holders->reject(fn (User $person) => in_array((int) $person->getKey(), $alreadyChased, true))->values();
+
+        if ($notYet->isEmpty()) {
+            throw ProcessRefused::alreadyChasedToday($step->step->name, $names);
+        }
+
+        $chased = [];
 
         foreach ($notYet as $person) {
-            $sent = $byLink ? $this->aFreshLink($case, $sequence, $by) : $this->sender->send(
+            $sent = $this->sender->send(
                 $case,
                 TemplateCatalogue::StepNudgeHolder,
                 $person,
@@ -153,11 +170,11 @@ final class Chasing
             );
 
             if ($sent?->status === NotificationDelivery::Sent) {
-                $chased->push($person);
+                $chased[] = $person->name;
             }
         }
 
-        if ($chased->isEmpty()) {
+        if ($chased === []) {
             throw ProcessRefused::chaseDidNotGo($step->step->name, $notYet->pluck('name')->all());
         }
 
@@ -174,8 +191,9 @@ final class Chasing
      * somebody with no account, and it goes nowhere else: nobody here can answer it.
      *
      * @param  User|null  $by  whoever's press made it available, who is looking at the screen
+     * @param  string  $cameBack  who sent it back and why, as a whole sentence, or nothing
      */
-    public function itIsYourTurn(AvailableStep $step, ?User $by): void
+    public function itIsYourTurn(AvailableStep $step, ?User $by, string $cameBack = ''): void
     {
         if ($this->resolver->isForSomebodyWithNoAccount($step->step)) {
             try {
@@ -203,6 +221,7 @@ final class Chasing
             // A whole sentence or nothing, because a hiring request is about nobody and its
             // steps have no due date: "It is due by ." is what Priya would otherwise read.
             $facts['step.due_by'] = $facts['step.due_at'] === '' ? '' : " It is due by {$facts['step.due_at']}.";
+            $facts['step.came_back'] = $cameBack;
 
             $this->sender->send($step->case, TemplateCatalogue::StepAvailableHolder, $person, $facts, $step->step->sequence);
         }
@@ -227,10 +246,29 @@ final class Chasing
     }
 
     /**
-     * Send a fresh link for a step, with the name of whoever pressed the button on its record,
-     * and hand back that record. A missing address is refused in the link's own sentence.
+     * Whom pressing the button about this step would reach, by name, for the button's list:
+     * whoever holds it today, or whoever a link step is waiting on, the person the case is
+     * about or a candidate (module 10 step 3), never the person pressing.
+     *
+     * @return list<string>
      */
-    private function aFreshLink(ProcessCase $case, int $sequence, User $by): ?NotificationDelivery
+    public function namesToChase(AvailableStep $step, User $by): array
+    {
+        if (! $this->resolver->isForSomebodyWithNoAccount($step->step)) {
+            return $this->whoCanBeChasedBy($step, $by)->pluck('name')->all();
+        }
+
+        $name = $step->case->personName();
+
+        return $name === null || $step->case->subject?->is($by) ? [] : [$name];
+    }
+
+    /**
+     * Send a fresh link for a step, with the name of whoever pressed the button on its record,
+     * or nobody's where the scheduled pass sent it, and hand back that record. A missing
+     * address is refused in the link's own sentence.
+     */
+    private function aFreshLink(ProcessCase $case, int $sequence, ?User $by = null): ?NotificationDelivery
     {
         (new StepLink)->issue($case, $sequence, $by);
 
@@ -336,7 +374,7 @@ final class Chasing
                 // The day is the client's, read on the client's clock. An escalation is
                 // never held — it is the last word before the deadline is broken, and
                 // waiting for the manager's office to reopen is the breach.
-                $calendar = $offices->get((int) $person->getKey()) ?? $case->subjectEmploymentRecord->office;
+                $calendar = $offices->get((int) $person->getKey()) ?? $case->calendar();
 
                 if ($key === TemplateCatalogue::StepReminderHolder && ! $calendar->isWorkingDay(CarbonImmutable::now($case->tenant->timezone))) {
                     continue;
@@ -376,6 +414,43 @@ final class Chasing
             ->reject(fn (User $person) => (int) $person->getKey() === (int) $step->case->subject_user_id)
             ->unique(fn (User $person) => (int) $person->getKey())
             ->values();
+    }
+
+    /**
+     * A fresh link for each step only a link can answer whose staged reminder has fallen due
+     * (P9, agreed 30 November 2026): the same half and three-quarters as anybody's reminder,
+     * and a fresh link rather than a nudge, as the chase button sends. It replaces a link they
+     * may have open, which was the cost agreed.
+     *
+     * Owed when no link has gone for that step since the stage fell due, whoever asked for it,
+     * so one the person asked for themselves answers the stage too. Not held for a closed
+     * office, since nobody at the company is being asked. Not for a case with no address to
+     * write to, which would be refused again every minute; the chase button sends one once the
+     * address is filled in.
+     *
+     * @param  Collection<int, AvailableStep>  $waiting
+     * @param  Collection<int, NotificationDelivery>  $history
+     * @return list<Closure(): mixed>
+     */
+    private function freshLinksOwed(Collection $waiting, Collection $history): array
+    {
+        $lastSent = $history
+            ->where('template_key', TemplateCatalogue::LinkToAnswerAStep)
+            ->groupBy(fn (NotificationDelivery $row) => $row->case_id.':'.$row->step_sequence)
+            ->map(fn (Collection $rows) => $rows->max('created_at'));
+
+        return $waiting
+            ->filter(fn (AvailableStep $step) => $step->lastNudgeDueAt !== null
+                && $this->resolver->isForSomebodyWithNoAccount($step->step)
+                && $step->case->whereToReachThem() !== null)
+            ->reject(function (AvailableStep $step) use ($lastSent): bool {
+                $last = $lastSent->get($step->case->getKey().':'.$step->step->sequence);
+
+                return $last !== null && $last->greaterThanOrEqualTo($step->lastNudgeDueAt);
+            })
+            ->map(fn (AvailableStep $step): Closure => fn (): ?NotificationDelivery => $this->aFreshLink($step->case, (int) $step->step->sequence))
+            ->values()
+            ->all();
     }
 
     /**

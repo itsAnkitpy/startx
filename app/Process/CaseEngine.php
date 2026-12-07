@@ -215,8 +215,9 @@ final class CaseEngine
      * Not the person whose press made it available: they are looking at the screen.
      *
      * @param  Collection<int, AvailableStep>  $waiting  what is waiting now, after the write
+     * @param  array<int, string>  $cameBack  by the sequence of a step sent back to, who sent it and why
      */
-    private function tellWhoseTurnItIs(Collection $waiting, ?ProcessStep $answered, ?User $by): void
+    private function tellWhoseTurnItIs(Collection $waiting, ?ProcessStep $answered, ?User $by, array $cameBack = []): void
     {
         $arrived = $waiting
             ->reject(fn (AvailableStep $step) => $answered !== null && $step->step->group_no === $answered->group_no)
@@ -230,7 +231,7 @@ final class CaseEngine
 
         $case = $waiting->first()->case;
 
-        DB::afterCommit(function () use ($case, $arrived, $by): void {
+        DB::afterCommit(function () use ($case, $arrived, $by, $cameBack): void {
             // Read again, because the write around this one may have answered the step
             // already: Priya raising a request whose first step any administrator holds
             // has answered it by the time anything is sent, and Chandni must not be told
@@ -240,7 +241,7 @@ final class CaseEngine
 
             $this->reader->for($case)
                 ->filter(fn (AvailableStep $step) => in_array($step->step->sequence, $arrived, true))
-                ->each(fn (AvailableStep $step) => $chasing->itIsYourTurn($step, $by));
+                ->each(fn (AvailableStep $step) => $chasing->itIsYourTurn($step, $by, $cameBack[$step->step->sequence] ?? ''));
         });
     }
 
@@ -274,10 +275,17 @@ final class CaseEngine
         ?User $heldBy = null,
     ): void {
         $waiting = $this->reader->for($case);
-
-        $this->tellWhoseTurnItIs($waiting, $answered, $by);
-
         $why = trim((string) $reason) !== '' ? trim((string) $reason) : 'none';
+
+        // A link answering a document accepts or declines it, and says so with its reason, as
+        // the case's history and the queue card do, rather than "sent back to Issue the
+        // offer" (module 10 step 3).
+        $document = $answered->answers() === null ? null : strtolower(IssuedDocument::nameOf($answered->answers()));
+
+        $this->tellWhoseTurnItIs($waiting, $answered, $by, $sentBackTo === null ? [] : [
+            $sentBackTo->sequence => ' '.$answeredBy.($document === null ? ' sent this back: ' : " declined the {$document}: ")
+                .$why.(preg_match('/[.?!]$/u', $why) === 1 ? '' : '.'),
+        ]);
 
         // Nobody answers a step on their own case except through a link, so an answer with
         // somebody signed in behind it is never the leaver's own.
@@ -315,12 +323,14 @@ final class CaseEngine
         }
 
         $this->tell($case, TemplateCatalogue::CaseMovedInitiator, $raisedBy, [
-            'step.name' => $answered->name,
-            'step.outcome' => match ($outcome) {
-                'held' => 'put on hold',
-                'sent_back' => 'sent back to '.$sentBackTo?->name,
-                'closed_disputed' => 'closed as disputed',
-                'force_closed' => 'closed over the hold',
+            'step.name' => $document === null ? $answered->name : "The {$document}",
+            'step.outcome' => match (true) {
+                $document !== null && $outcome === 'approved' => 'accepted',
+                $document !== null && $outcome === 'sent_back' => "declined (\"{$why}\")",
+                $outcome === 'held' => 'put on hold',
+                $outcome === 'sent_back' => 'sent back to '.$sentBackTo?->name,
+                $outcome === 'closed_disputed' => 'closed as disputed',
+                $outcome === 'force_closed' => 'closed over the hold',
                 default => $outcome,
             },
             'step.answered_by' => $answeredBy,
@@ -595,8 +605,11 @@ final class CaseEngine
                 $this->issueTheDocuments($case, $issuing, $by);
 
                 // Once they are saved, the leaver's link to answer them (step 4), to the
-                // personal address checked above.
-                DB::afterCommit(fn (): string => (new DocumentLinks)->send($case));
+                // personal address checked above. Not for an offer, which the candidate
+                // answers through the next step's own link (module 10 step 3, P6).
+                if (collect($issuing)->contains(IssuedDocument::answeredThroughTheirLink(...))) {
+                    DB::afterCommit(fn (): string => (new DocumentLinks)->send($case));
+                }
             }
 
             $this->tellWhatTheAnswerMoved($case, $step, $outcome, $by->name, $by, $reason, $target);
@@ -612,7 +625,7 @@ final class CaseEngine
      */
     private function refuseUnlessTheLettersMayGo(ProcessCase $case, ProcessStep $step): void
     {
-        $about = $case->subject?->name ?? 'the person this case is about';
+        $about = $case->personName() ?? 'the person this case is about';
         $ahead = $case->lastWorkingDayStillAhead();
 
         if ($ahead !== null) {
@@ -671,15 +684,22 @@ final class CaseEngine
      * history reads as though an employee did it, which is what `case_events.actor_id`
      * being allowed to be empty has always been for.
      *
+     * **A step that answers a document** (module 10 step 3, P6) writes the answer onto the
+     * latest one of its kind as well: approving accepts the offer, and sending back declines
+     * it, with a reason of at least ten characters, to the step that issued it. The declined
+     * offer stays on record beside the revised one, and no position is freed, because the
+     * case is still running.
+     *
      * @param  array<string, mixed>  $payload  what was typed on the step's form
+     * @param  string|null  $reason  why an offer is declined
      */
-    public function decideThroughALink(string $token, string $outcome, array $payload = []): CaseStep
+    public function decideThroughALink(string $token, string $outcome, array $payload = [], ?string $reason = null): CaseStep
     {
         $links = new StepLink;
 
         $link = $links->find($token) ?? throw ProcessRefused::thatLinkNoLongerOpens();
 
-        return DB::transaction(function () use ($link, $links, $outcome, $payload): CaseStep {
+        return DB::transaction(function () use ($link, $links, $outcome, $payload, $reason): CaseStep {
             $available = $this->availableStepOrRefuse($link->case, (int) $link->sequence);
             $step = $available->step;
 
@@ -700,14 +720,37 @@ final class CaseEngine
 
             // Holding a step and sending the case back are an employee's moves: one is an
             // argument between departments that HR resolves later, the other names an
-            // earlier step this person has never seen.
-            if (in_array($outcome, ['held', 'sent_back'], true)) {
+            // earlier step this person has never seen. The one exception is declining the
+            // document the step answers, which goes back to the step that issued it, so the
+            // person names no step at all.
+            $answering = $step->answers();
+
+            if ($outcome === 'held' || ($outcome === 'sent_back' && $answering === null)) {
                 throw ProcessRefused::aLinkOnlyAnswers($step->name, $outcome);
             }
 
             if (! in_array($outcome, (array) $step->allowed_outcomes, true)) {
                 throw ProcessRefused::outcomeNotOffered($step->name, $outcome, (array) $step->allowed_outcomes);
             }
+
+            $document = $answering === null ? null : $this->theDocumentItAnswers($link->case, $step, $answering);
+            $reason = $outcome === 'sent_back' ? trim((string) $reason) : null;
+
+            if ($document !== null && $reason !== null && mb_strlen($reason) < DocumentLinks::ReasonAtLeast) {
+                throw ProcessRefused::aDeclineNeedsAReason(strtolower($document->name()), DocumentLinks::ReasonAtLeast);
+            }
+
+            if ($reason !== null && mb_strlen($reason) > DocumentLinks::ReasonAtMost) {
+                throw ProcessRefused::thatReasonIsTooLong(DocumentLinks::ReasonAtMost);
+            }
+
+            $target = $outcome === 'sent_back' ? $this->sendBackTargetOrRefuse(
+                $available,
+                $link->case->template->steps
+                    ->filter(fn (ProcessStep $earlier): bool => $earlier->group_no < $step->group_no
+                        && in_array($answering, $earlier->issues(), true))
+                    ->last()?->sequence,
+            ) : null;
 
             $answered = (array) $attempt->external_assignee;
             $answered['used_at'] = now()->toIso8601String();
@@ -728,15 +771,30 @@ final class CaseEngine
 
             $this->fileTheSettlement($link->case, $attempt, $step);
 
-            $this->record($link->case, 'step_acted', null, [
+            // The offer's own answer, as a leaver's is kept on hers (module 09 step 4).
+            $document?->forceFill([
+                'answer' => $outcome === 'approved' ? 'accepted' : 'declined',
+                'reason' => $reason,
+                'answered_at' => now(),
+            ])->save();
+
+            $answeredBy = [
+                'name' => $answered['name'] ?? null,
+                'email' => $answered['email'] ?? null,
+            ];
+
+            $this->record($link->case, 'step_acted', null, array_filter([
                 'step' => $step->name,
                 'sequence' => $step->sequence,
                 'outcome' => $outcome,
-                'answered_by' => [
-                    'name' => $answered['name'] ?? null,
-                    'email' => $answered['email'] ?? null,
-                ],
-            ]);
+                'reason' => $reason,
+                'sent_back_to' => $target?->sequence,
+                'answered_by' => $answeredBy,
+            ], fn (mixed $value) => $value !== null));
+
+            if ($target !== null) {
+                $this->reopen($link->case, $target, null, $answeredBy);
+            }
 
             if ($outcome === 'rejected') {
                 $this->close($link->case, null, 'rejected', $step->name);
@@ -744,10 +802,25 @@ final class CaseEngine
                 $this->closeIfNothingIsOutstanding($link->case, null);
             }
 
-            $this->tellWhatTheAnswerMoved($link->case, $step, $outcome, (string) ($answered['name'] ?? ''), null);
+            $this->tellWhatTheAnswerMoved($link->case, $step, $outcome, (string) ($answered['name'] ?? ''), null, $reason, $target);
 
             return $attempt;
         });
+    }
+
+    /**
+     * The document a link step answers: the latest of its kind on the case, still waiting. An
+     * offer declined is answered, so the revised one beside it is the one shown and answered.
+     */
+    private function theDocumentItAnswers(ProcessCase $case, ProcessStep $step, string $kind): IssuedDocument
+    {
+        $document = $case->issuedDocuments()->where('kind', $kind)->reorder('id', 'desc')->first();
+
+        if ($document === null || $document->answer !== null) {
+            throw ProcessRefused::nothingWaitsForThatAnswer($step->name, strtolower(IssuedDocument::nameOf($kind)));
+        }
+
+        return $document;
     }
 
     /**
@@ -1470,8 +1543,11 @@ final class CaseEngine
      */
     public function whereItCanGoBackTo(AvailableStep $from): Collection
     {
+        $only = $from->step->sendsBackTo();
+
         return $from->case->template->steps
             ->filter(fn (ProcessStep $step): bool => $step->group_no < $from->step->group_no
+                && ($only === null || $step->sequence === $only)
                 && $this->reader->wants($from->case, $step))
             ->values();
     }
@@ -1498,6 +1574,17 @@ final class CaseEngine
             throw ProcessRefused::aSendBackOnlyGoesBackwards($from->step->name, $target->name);
         }
 
+        // A step naming where it sends a case back sends it nowhere else: HR's dispute goes
+        // to the manager's review, never to whoever started the onboarding (module 10 step 3).
+        $only = $from->step->sendsBackTo();
+
+        if ($only !== null && $target->sequence !== $only) {
+            throw ProcessRefused::thatStepSendsBackOnlyTo(
+                $from->step->name,
+                (string) $from->case->template->steps->firstWhere('sequence', $only)?->name,
+            );
+        }
+
         // A step this case skipped is refused rather than accepted and quietly ignored:
         // reopening it would reopen nothing, since its conditions still say the case does
         // not want it, and the history would carry a line saying a step was sent back to
@@ -1519,8 +1606,11 @@ final class CaseEngine
      * stale. If HR judges one of them stale, HR sends that one back too, deliberately and
      * with a reason. The engine does not decide on the client's behalf which correct work
      * is now worthless.
+     *
+     * @param  User|null  $by  whoever sent it back, or nobody where a link declined a document
+     * @param  array{name: string|null, email: string|null}|array{}  $answeredBy  whoever declined it through their link
      */
-    private function reopen(ProcessCase $case, ProcessStep $target, User $by): void
+    private function reopen(ProcessCase $case, ProcessStep $target, ?User $by, array $answeredBy = []): void
     {
         CaseStep::query()
             ->where('case_id', $case->getKey())
@@ -1528,10 +1618,11 @@ final class CaseEngine
             ->whereNull('superseded_at')
             ->update(['superseded_at' => now()]);
 
-        $this->record($case, 'step_reopened', $by, [
+        $this->record($case, 'step_reopened', $by, array_filter([
             'step' => $target->name,
             'sequence' => $target->sequence,
-        ]);
+            'answered_by' => $answeredBy,
+        ]));
     }
 
     /**

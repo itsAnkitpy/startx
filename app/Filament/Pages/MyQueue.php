@@ -8,6 +8,7 @@ use App\Filament\Resources\Cases\CaseResource;
 use App\Models\CaseEvent;
 use App\Models\CaseStep;
 use App\Models\FormField;
+use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
 use App\Models\ProcessStep;
 use App\Models\User;
@@ -471,12 +472,17 @@ class MyQueue extends Page implements HasTable
 
         foreach ($events as $event) {
             $payload = (array) $event->payload;
-            $who = $event->actor?->name ?? 'Somebody';
+            $throughALink = ((array) ($payload['answered_by'] ?? []))['name'] ?? null;
+            $who = $event->actor?->name ?? $throughALink ?? 'Somebody';
             $why = trim((string) ($payload['reason'] ?? ''));
             $back = $payload['sent_back_to'] ?? null;
 
+            // A link sends a case back only by declining what it was shown, such as a
+            // candidate's offer (module 10 step 3).
             if ($back !== null) {
-                $said[$event->case_id.':'.$back] = "{$who} sent this back: {$why}";
+                $said[$event->case_id.':'.$back] = $throughALink === null
+                    ? "{$who} sent this back: {$why}"
+                    : "{$who} declined: {$why}";
 
                 continue;
             }
@@ -684,9 +690,12 @@ class MyQueue extends Page implements HasTable
                     $this->sendBackTo[$caseId][$sequence] ?? null,
                 ),
             $caseId,
-            // Approving an exit's letters step issues them for good, so it says that.
+            // Approving a letters step issues them for good, so it says that: an exit's
+            // letters, or a candidate's offer letter (module 10 step 3).
             $outcome === 'approved' && $waiting !== null && $waiting->step->issues() !== []
-                ? $waiting->case->subject?->name."'s letters were issued."
+                ? $waiting->case->personName()."'s ".(count($waiting->step->issues()) === 1
+                    ? strtolower(IssuedDocument::nameOf($waiting->step->issues()[0])).' was issued.'
+                    : 'letters were issued.')
                 : 'Recorded.',
         );
 
@@ -758,11 +767,16 @@ class MyQueue extends Page implements HasTable
         return (new CaseEngine)->whereItCanGoBackTo($waiting);
     }
 
-    /** What a button for one outcome says, and on an exit's letters step what approving does. */
+    /**
+     * What a button for one outcome says, and on a step that issues documents what approving
+     * does: an exit's letters, or a candidate's offer letter (module 10 step 3).
+     */
     public function buttonFor(string $outcome, ?ProcessStep $step = null): string
     {
         if ($outcome === 'approved' && $step !== null && $step->issues() !== []) {
-            return 'Issue the letters';
+            return count($step->issues()) === 1
+                ? 'Issue the '.strtolower(IssuedDocument::nameOf($step->issues()[0]))
+                : 'Issue the letters';
         }
 
         return self::Buttons[$outcome] ?? ucfirst(str_replace('_', ' ', $outcome));

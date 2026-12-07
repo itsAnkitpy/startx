@@ -120,6 +120,8 @@ final class AvailableSteps
             'template.steps',
             'liveSteps',
             'subjectEmploymentRecord.office.holidays',
+            // An onboarding reads its hiring request's answers beneath its own (module 10).
+            'hiringRequest.liveSteps',
         ]);
 
         return $this->withManagersToEscalateTo(
@@ -151,7 +153,15 @@ final class AvailableSteps
 
         $live = $case->liveSteps->keyBy('sequence');
         $answers = $case->answersSoFar();
-        $calendar = $this->calendarOf($case);
+        $calendar = $case->calendar();
+        // When the case was last sent back. A step waits from then if that is later than the
+        // group before it finished, so a step a send-back reopened is not late on arrival: an
+        // offer the candidate declined comes back to HR with its full time (module 10 step 3).
+        // The sending step's own row stays live, marked sent back, until its turn comes round
+        // again, and any step waiting now is waiting on or after every send-back still live.
+        $lastSentBack = $live->where('outcome', 'sent_back')
+            ->map(fn (CaseStep $row): CarbonImmutable => CarbonImmutable::parse($row->acted_at))
+            ->max();
 
         $available = [];
 
@@ -181,7 +191,7 @@ final class AvailableSteps
 
                 $groupPasses = false;
                 $available[] = $this->withItsClock(
-                    new AvailableStep($case, $step, $since, $attempt),
+                    new AvailableStep($case, $step, $lastSentBack?->greaterThan($since) ? $lastSentBack : $since, $attempt),
                     $calendar
                 );
             }
@@ -196,29 +206,6 @@ final class AvailableSteps
         }
 
         return $available;
-    }
-
-    /**
-     * The one calendar every clock on this case counts against: the office the person the
-     * case is about worked in, read through the job row the case is pinned to.
-     *
-     * The subject's office and not the office of whoever holds a step. A step counted
-     * against its holder's calendar is due one date while nobody has claimed it and
-     * another the moment somebody does — Deepak in Gurgaon losing a day by picking up
-     * Rakesh's Shimla clearance over a Shimla-only holiday, and gaining one when the
-     * holiday is Gurgaon's. So a step's target is the same date whoever is holding it,
-     * and reassigning it moves nothing.
-     *
-     * Null on a case about nobody or about a candidate, neither of whom has a job row and
-     * therefore an office. Those cases get no step targets at all — see the note in module
-     * 02's plan; a hiring process wanting one is module 05's question to answer, and
-     * inventing a fallback calendar here would be answering it for them.
-     */
-    private function calendarOf(ProcessCase $case): ?Office
-    {
-        $record = $case->subjectEmploymentRecord;
-
-        return $record instanceof EmploymentRecord ? $record->office : null;
     }
 
     /**

@@ -576,7 +576,7 @@ class ViewCase extends ViewRecord
         $case = $this->theCase();
         $reader = auth()->user();
 
-        return $case->issuedDocuments->contains(fn (IssuedDocument $document): bool => $document->answer === null
+        return $case->issuedDocuments->contains(fn (IssuedDocument $document): bool => $document->waitsOnTheirLink()
             && ($reader?->can($document->openedBy(), $case) ?? false));
     }
 
@@ -637,7 +637,7 @@ class ViewCase extends ViewRecord
 
                 Notification::make()
                     ->success()
-                    ->title('Chased '.$chased->pluck('name')->join(', ', ' and '))
+                    ->title('Chased '.collect($chased)->join(', ', ' and '))
                     ->body('They have been emailed just now.')
                     ->send();
             });
@@ -668,11 +668,11 @@ class ViewCase extends ViewRecord
 
             return (new AvailableSteps)->for($case)
                 ->mapWithKeys(function (AvailableStep $step) use ($chasing, $person): array {
-                    $holders = $chasing->whoCanBeChasedBy($step, $person);
+                    $names = $chasing->namesToChase($step, $person);
 
-                    return $holders->isEmpty()
+                    return $names === []
                         ? []
-                        : [(int) $step->step->sequence => $step->step->name.' — '.$holders->pluck('name')->join(', ', ' and ')];
+                        : [(int) $step->step->sequence => $step->step->name.' — '.collect($names)->join(', ', ' and ')];
                 })
                 ->all();
         });

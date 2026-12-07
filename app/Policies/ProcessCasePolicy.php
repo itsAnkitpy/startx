@@ -156,6 +156,25 @@ class ProcessCasePolicy
     }
 
     /**
+     * Opening a candidate's offer letter (module 10 step 3): it carries their pay, so only
+     * whoever started the onboarding, or whoever may see the money over the department its
+     * hiring request named. Never somebody holding that anywhere, which is where an
+     * onboarding with no job row of its own would otherwise fall (Ankit, 7 December 2026;
+     * Greenhouse, SAP SuccessFactors and Workday each keep pay behind its own permission).
+     */
+    public function viewOffer(User $user, ProcessCase $case): bool
+    {
+        if ($this->theyStartedIt($case, $user)) {
+            return true;
+        }
+
+        $department = $case->answersSoFar()['department'] ?? null;
+        $unit = is_numeric($department) ? OrgUnit::query()->find((int) $department) : null;
+
+        return $unit !== null && $this->permissions->allows($user, Permission::ViewSettlement, $unit);
+    }
+
+    /**
      * Issuing a document to the leaver once the exit has closed (module 09 step 5, P16).
      *
      * Over the department the case pinned, like {@see changeExit()}, and never on a case

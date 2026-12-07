@@ -547,6 +547,33 @@ it('sends the approval somewhere else once the department on the request is corr
     });
 });
 
+it('passes over whoever raised a request that names them as its manager, on a process that is not an onboarding', function () {
+    TenantContext::run($this->meridian, function () {
+        $units = meridiansStructure();
+        $rakesh = personIn($units['shimla'], 'Rakesh Menon');
+        $anjali = personIn($units['shimla'], 'Anjali Nair', $rakesh);
+
+        $form = FormDefinition::factory()->named('request', 'Request')->create();
+        FormField::factory()->on($form)->at(1)->required()
+            ->asking('reports_to', 'Reports to', FormField::UserPicker)->create();
+        $form->publish();
+
+        $hiring = ProcessTemplate::factory()->named('hiring', 'Hiring request')->about('none')->create();
+        ProcessStep::factory()->of($hiring)->at(1, 1)->named('Raise request')
+            ->asking($form)->heldBy($anjali->work_email)->offering('approved')->create();
+        ProcessStep::factory()->of($hiring)->at(2, 2)->named('Approval')
+            ->heldByTheManagerNamedIn('reports_to')->offering('approved', 'rejected')->create();
+        $hiring->publish();
+
+        $engine = new CaseEngine;
+        $request = $engine->open($hiring, by: $anjali);
+        $engine->decide($request, 1, 'approved', $anjali, ['reports_to' => $anjali->getKey()]);
+
+        // She named herself, so her own manager approves it rather than she.
+        expect(whoApprovesIt($request->fresh()))->toBe(['Rakesh Menon']);
+    });
+});
+
 it('still reads the frozen job row, not an answer, on a case that is about a person', function () {
     TenantContext::run($this->meridian, function () {
         $units = meridiansStructure();

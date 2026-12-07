@@ -3,15 +3,19 @@
 namespace App\Process;
 
 use App\Exceptions\ProcessRefused;
+use App\Models\Designation;
 use App\Models\IssuedDocument;
+use App\Models\Office;
 use App\Models\ProcessCase;
 use App\Models\SettlementLine;
 use App\Models\Tenant;
 use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\CarbonImmutable;
 use Filament\Forms\Components\RichEditor\RichContentRenderer;
 use finfo;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Number;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Symfony\Component\HtmlSanitizer\HtmlSanitizer;
@@ -19,8 +23,8 @@ use Symfony\Component\HtmlSanitizer\HtmlSanitizerConfig;
 use Tiptap\Editor;
 
 /**
- * A leaver's letter, relieving or experience: the client's wording with the leaver's details
- * in it, drawn as a PDF and kept exactly as it was drawn. The settlement statement is drawn
+ * A letter, a leaver's relieving or experience letter or a candidate's offer: the client's
+ * wording with the person's details in it, drawn as a PDF and kept exactly as it was drawn. The settlement statement is drawn
  * and kept the same way, from our own page rather than a client's wording.
  *
  * **Everything between the client's editor and the PDF engine is a security boundary.** The
@@ -46,9 +50,10 @@ final class Letter
     public const Kinds = [
         IssuedDocument::RelievingLetter => 'Relieving letter',
         IssuedDocument::ExperienceLetter => 'Experience letter',
+        IssuedDocument::OfferLetter => 'Offer letter',
     ];
 
-    /** Every token a letter may name, as the editor's side panel lists it. */
+    /** Every token a leaver's letter may name, as the editor's side panel lists it. */
     public const Tokens = [
         'person.name' => 'Name',
         'person.employee_code' => 'Employee code',
@@ -60,6 +65,72 @@ final class Letter
     ];
 
     /**
+     * Every token an offer may name (P7): the candidate has no employee code and no last day,
+     * and the offer names what was agreed for them.
+     */
+    public const OfferTokens = [
+        'person.name' => 'Name',
+        'person.designation' => 'Designation',
+        'offer.annual_pay' => 'Annual pay',
+        'person.joining_date' => 'Joining date',
+        'person.office' => 'Office',
+        'person.reports_to' => 'Reporting manager',
+        'company.name' => 'Company name',
+        'letter.issued_on' => 'Date of issue',
+    ];
+
+    /**
+     * The tokens a kind of letter may name.
+     *
+     * @return array<string, string>
+     */
+    public static function tokensOf(string $kind): array
+    {
+        return $kind === IssuedDocument::OfferLetter ? self::OfferTokens : self::Tokens;
+    }
+
+    /**
+     * The details a letter on this case may name, keyed by token: a leaver's, or a candidate's.
+     *
+     * @return array<string, string>
+     */
+    public function tokensFor(ProcessCase $case): array
+    {
+        return $case->subject === null ? $this->candidateTokens($case) : $this->leaverTokens($case);
+    }
+
+    /**
+     * A candidate's details, from the onboarding's own answers and the hiring request's beneath
+     * them, each at its latest answer: the pay and joining date HR typed on the offer, the
+     * designation the request asked for, and the office and manager picked at the start.
+     *
+     * @return array<string, string>
+     */
+    private function candidateTokens(ProcessCase $case): array
+    {
+        $answers = $case->answersSoFar();
+        $id = fn (string $question): ?int => is_numeric($answers[$question] ?? null) ? (int) $answers[$question] : null;
+        $pay = $answers['annual_ctc'] ?? null;
+        $joining = $answers['joining_date'] ?? null;
+
+        return [
+            'person.name' => (string) $case->candidateName(),
+            'person.designation' => (string) Designation::query()->find($id('designation'))?->name,
+            'offer.annual_pay' => is_numeric($pay) ? self::inRupees((float) $pay) : '',
+            'person.joining_date' => is_string($joining) && $joining !== '' ? CarbonImmutable::parse($joining)->format('j F Y') : '',
+            'person.office' => (string) Office::query()->find($id(ProcessCase::CandidateOffice))?->name,
+            'person.reports_to' => (string) User::query()->find($id('reports_to'))?->name,
+            ...$this->companyTokens($case->tenant),
+        ];
+    }
+
+    /** A yearly figure in rupees as Indian letters print it: "₹7,00,000", with paise only when it has some. */
+    private static function inRupees(float $rupees): string
+    {
+        return Number::currency($rupees, 'INR', 'en_IN', floor($rupees) === $rupees ? 0 : 2);
+    }
+
+    /**
      * The leaver's details a relieving letter may name, keyed by token.
      *
      * Read from the job row the exit pinned when it opened, as the exit's page reads them, and
@@ -68,7 +139,7 @@ final class Letter
      *
      * @return array<string, string>
      */
-    public function tokensFor(ProcessCase $case): array
+    private function leaverTokens(ProcessCase $case): array
     {
         $record = $case->subjectEmploymentRecord;
 
@@ -83,19 +154,33 @@ final class Letter
     }
 
     /**
-     * Made-up details for the preview, so Meera reads her page as a letter before any leaver
-     * has one. The company and the date are her company's own.
+     * Made-up details for the preview, so Meera reads her page as a letter before anybody has
+     * one. The company and the date are her company's own.
      *
      * @return array<string, string>
      */
-    public function sampleTokens(Tenant $company): array
+    public function sampleTokens(Tenant $company, string $kind): array
     {
+        $today = now($company->timezone);
+
+        if ($kind === IssuedDocument::OfferLetter) {
+            return [
+                'person.name' => 'Arjun Mehta',
+                'person.designation' => 'Senior Executive',
+                'offer.annual_pay' => self::inRupees(650000),
+                'person.joining_date' => $today->addMonth()->startOfMonth()->format('j F Y'),
+                'person.office' => 'Head office',
+                'person.reports_to' => 'Kavita Rao',
+                ...$this->companyTokens($company),
+            ];
+        }
+
         return [
             'person.name' => 'Arjun Mehta',
             'person.employee_code' => 'EMP-0417',
             'person.designation' => 'Senior Executive',
-            'person.joining_date' => now($company->timezone)->subYears(3)->startOfMonth()->format('j F Y'),
-            'case.last_working_day' => now($company->timezone)->format('j F Y'),
+            'person.joining_date' => $today->subYears(3)->startOfMonth()->format('j F Y'),
+            'case.last_working_day' => $today->format('j F Y'),
             ...$this->companyTokens($company),
         ];
     }
@@ -127,6 +212,17 @@ final class Letter
                 .' held the designation of '.$token('person.designation').'.</p>'
                 .'<p>We wish '.$token('person.name').' every success in the future.</p>'
                 .'<p>For '.$token('company.name').'</p>',
+            IssuedDocument::OfferLetter => '<p>'.$token('letter.issued_on').'</p>'
+                .'<p>'.$token('person.name').'</p>'
+                .'<h3>Offer of employment</h3>'
+                .'<p>Dear '.$token('person.name').',</p>'
+                .'<p>We are pleased to offer you the position of '.$token('person.designation').' at '
+                .$token('company.name').'. You will be based at our '.$token('person.office').' and will report to '
+                .$token('person.reports_to').'.</p>'
+                .'<p>Your annual pay will be '.$token('offer.annual_pay').'. We would like you to join us on '
+                .$token('person.joining_date').'.</p>'
+                .'<p>Please accept or decline this offer through the link we have sent you.</p>'
+                .'<p>Yours sincerely,<br>For '.$token('company.name').'</p>',
         };
     }
 

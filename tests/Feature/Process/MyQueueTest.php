@@ -322,14 +322,14 @@ it('says on the card when a step only reached somebody because nobody holds the 
             ->assertOk()
             ->assertSee('Finance clearance')
             ->assertSee('Rohit Menon')
-            ->assertSee('Nobody holds the role this step asked for');
+            ->assertSee('Nobody else can take this step');
 
         // Rakesh's two clearances are genuinely his, so his page carries no warning at
         // all. A marker that showed on every card would be worth nothing.
         Livewire::actingAs($rakesh)->test(MyQueue::class)
             ->assertOk()
             ->assertSee('HR clearance')
-            ->assertDontSee('Nobody holds the role this step asked for');
+            ->assertDontSee('Nobody else can take this step');
 
         $rohitsExit = ProcessCase::query()->whereRelation('subject', 'first_name', 'Rohit')->sole();
         $anjalis = ProcessCase::query()->whereRelation('subject', 'first_name', 'Anjali')->sole();

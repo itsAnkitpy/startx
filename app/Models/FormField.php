@@ -58,10 +58,13 @@ class FormField extends Model
 
     public const DesignationPicker = 'designation_picker';
 
+    /** One of the company's own offices: where a candidate will work (module 10 step 3). */
+    public const OfficePicker = 'office_picker';
+
     public const Types = [
         self::Text, self::Textarea, self::Number, self::Money, self::Date, self::Select,
         self::Multiselect, self::Boolean, self::File, self::UserPicker,
-        self::OrgUnitPicker, self::DesignationPicker,
+        self::OrgUnitPicker, self::DesignationPicker, self::OfficePicker,
     ];
 
     /** The two types whose answer has to be one of a list the client wrote. */

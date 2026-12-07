@@ -24,7 +24,6 @@ use App\Tenancy\TenantContext;
 use Database\Seeders\MeridianSeeder;
 use Database\Seeders\VertexSeeder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
-use Illuminate\Support\Facades\Mail;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -43,18 +42,6 @@ beforeEach(function () {
     $this->meridian = Tenant::query()->where('slug', MeridianSeeder::Slug)->sole();
 });
 
-function whoMayHire(string $first): User
-{
-    return User::query()->where('work_email', $first.'@meridian.test')->sole();
-}
-
-/** The seeded hiring request already approved. */
-function theApprovedRequest(): ProcessCase
-{
-    return ProcessCase::query()->whereRelation('template', 'key', Onboarding::HiringRequest)
-        ->whereNotNull('closed_at')->sole();
-}
-
 /** One of the two seeded hiring requests still waiting on an approval. */
 function aRequestStillWaiting(): ProcessCase
 {
@@ -62,43 +49,10 @@ function aRequestStillWaiting(): ProcessCase
         ->whereNull('closed_at')->orderBy('id')->firstOrFail();
 }
 
-/** What whoever starts it types about the candidate. */
-function aCandidate(array $over = []): array
-{
-    return [
-        'first_name' => 'Asha',
-        'last_name' => 'Verma',
-        'personal_email' => 'asha@personal.example',
-        'personal_phone' => '+91 98100 00001',
-        'joining_date' => now()->addMonth()->format('Y-m-d'),
-        ...$over,
-    ];
-}
-
 /** The start page for a request, as this person opens it. */
 function theStartPage(User $person, ProcessCase $request): Testable
 {
     return Livewire::withQueryParams(['request' => $request->getKey()])->actingAs($person)->test(StartOnboarding::class);
-}
-
-/**
- * The token in the last link emailed to this address, read off the mailer the tests use.
- */
-function theLastLinkSentTo(string $address): ?string
-{
-    $sent = Mail::mailer()->getSymfonyTransport()->messages()
-        ->filter(fn ($message) => $message->getEnvelope()->getRecipients()[0]->getAddress() === $address)
-        ->map(fn ($message) => (string) $message->getOriginalMessage()->getTextBody())
-        ->filter(fn (string $body) => str_contains($body, '/step/'))
-        ->last();
-
-    return $sent === null ? null : (preg_match('#/step/([A-Za-z0-9]+)#', $sent, $found) ? $found[1] : null);
-}
-
-/** That client company's own address, with a path on it. */
-function onMeridiansSite(string $path): string
-{
-    return 'http://'.MeridianSeeder::Slug.'.'.config('tenancy.central_domain').'/'.ltrim($path, '/');
 }
 
 /** Makes a link that still works run out of time. */
@@ -356,11 +310,7 @@ it('refuses to publish whoever started a case on any step but its first, or as w
 
 it('frees a position once its onboarding is turned down', function () {
     $token = TenantContext::run($this->meridian, function () {
-        // A review after the candidate's details, so an onboarding can be turned down.
-        $draft = (new Onboarding)->process()->draftNextVersion();
-        ProcessStep::factory()->of($draft)->at(3, 3)->named('Manager review')->heldByTheRoleAnywhere('hr_head')->create();
-        $draft->publish();
-
+        // Rakesh, whom she will report to, reviews her after her details.
         (new Onboarding)->start(theApprovedRequest(), whoMayHire('anjali'), aCandidate());
 
         return theLastLinkSentTo('asha@personal.example');
@@ -395,10 +345,14 @@ it('reaches nobody through a case about nobody, whatever its answers say', funct
 
 it('shows the candidate their email and phone back, and later links go to the corrected email', function () {
     TenantContext::run($this->meridian, function () {
-        // A later step answered through a link, so a link after the correction can be watched.
+        // The step after her details answered through a link instead, so a link after the
+        // correction can be watched without walking every approval.
         $draft = (new Onboarding)->process()->draftNextVersion();
-        ProcessStep::factory()->of($draft)->at(3, 3)->named('Candidate accepts the offer')
-            ->external()->offering('approved')->create();
+        $draft->steps()->where('sequence', 3)->sole()->update([
+            'participant_kind' => 'external',
+            'assignee_rule' => ['kind' => 'external'],
+            'escalate_to' => null,
+        ]);
         $draft->publish();
 
         (new Onboarding)->start(theApprovedRequest(), whoMayHire('anjali'), aCandidate());

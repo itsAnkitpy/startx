@@ -475,10 +475,7 @@ class CaseHistory
                 : "Picked up by {$who}, not yet answered.";
         }
 
-        // Approving an exit's letters step is the letters going out, and reads as that.
-        $said = $row->outcome === 'approved' && $step->issues() !== []
-            ? 'Issued'
-            : self::Said[$row->outcome] ?? $row->outcome;
+        $said = $this->said($step, (string) $row->outcome);
 
         $acted = $case->events
             ->where('type', 'step_acted')
@@ -497,6 +494,21 @@ class CaseHistory
         return "{$said} by {$who} on ".$row->acted_at->timezone(FilamentTimezone::get())->format('j F Y')
             .$this->onWhoseBehalf($trail).'.'
             .($acted === null ? '' : $this->andWhy($case, $trail));
+    }
+
+    /**
+     * How one outcome at one step reads. Approving a letters step is the letters going out, and
+     * a link step answering a document accepts or declines it, such as a candidate's offer
+     * (module 10 step 3).
+     */
+    private function said(ProcessStep $step, string $outcome): string
+    {
+        return match (true) {
+            $outcome === 'approved' && $step->issues() !== [] => 'Issued',
+            $outcome === 'approved' && $step->answers() !== null => 'Accepted',
+            $outcome === 'sent_back' && $step->answers() !== null => 'Declined',
+            default => self::Said[$outcome] ?? $outcome,
+        };
     }
 
     /**
@@ -569,9 +581,13 @@ class CaseHistory
             ?? ((array) ($said['answered_by'] ?? []))['name']
             ?? 'somebody';
 
-        $what = $event->type === 'step_reopened'
-            ? 'Sent back to here'
-            : (self::Said[$said['outcome'] ?? ''] ?? 'Answered');
+        $step = $case->template->steps->firstWhere('sequence', (int) ($said['sequence'] ?? 0));
+
+        $what = match (true) {
+            $event->type === 'step_reopened' => 'Sent back to here',
+            $step instanceof ProcessStep && isset($said['outcome']) => $this->said($step, (string) $said['outcome']),
+            default => self::Said[$said['outcome'] ?? ''] ?? 'Answered',
+        };
 
         return "{$what} by {$who} on ".$event->created_at->timezone(FilamentTimezone::get())->format('j F Y')
             .$this->onWhoseBehalf($said).'.'.$this->andWhy($case, $said);

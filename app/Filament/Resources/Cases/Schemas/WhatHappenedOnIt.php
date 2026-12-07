@@ -297,11 +297,11 @@ class WhatHappenedOnIt
                                 TextEntry::make('answer')
                                     ->hiddenLabel()
                                     ->state(fn (IssuedDocument $record): string => $record->answer === null
-                                        ? 'Waiting for '.$record->case->subject?->name
+                                        ? 'Waiting for '.$record->case->personName()
                                         : $record->answerReads(FilamentTimezone::get()).($record->reason === null ? '' : '. Why: '.$record->reason))
                                     ->color(fn (IssuedDocument $record): string => match ($record->answer) {
                                         null => 'gray',
-                                        'refused' => 'danger',
+                                        'refused', 'declined' => 'danger',
                                         default => 'success',
                                     }),
                             ]),

@@ -149,7 +149,8 @@ final class DocumentLinks
     {
         $about = $case->subject?->name ?? 'the person this case is about';
 
-        if ($case->issuedDocuments()->whereNull('answered_at')->doesntExist()) {
+        // Only what the link answers: an offer waits on its own step (module 10 step 3).
+        if (! $case->issuedDocuments()->get()->contains(fn (IssuedDocument $document): bool => $document->waitsOnTheirLink())) {
             throw ProcessRefused::everyDocumentIsAnswered($about);
         }
 

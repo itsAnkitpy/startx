@@ -60,7 +60,11 @@ final class SubjectPanel
             // Only where there is no person at all. A case that names somebody but has no
             // job row pinned to it is a gap in that person's record, and saying so is
             // right; showing the first step's answers under it would hide it.
-            $asked = $case->subject === null ? $this->whatWasAskedFor($case) : [];
+            // An onboarding adds what its hiring request asked for (module 10 step 3), so HR
+            // typing the offer has the request's budget in front of them.
+            $asked = $case->subject === null
+                ? [...$this->whatWasAskedFor($case), ...($case->hiringRequest === null ? [] : $this->whatWasAskedFor($case->hiringRequest))]
+                : [];
 
             if ($asked !== []) {
                 return [
@@ -161,7 +165,8 @@ final class SubjectPanel
         return match ($question->type) {
             FormField::UserPicker,
             FormField::OrgUnitPicker,
-            FormField::DesignationPicker => $forms->nameOfThePicked($question, $answer) ?? self::NotRecorded,
+            FormField::DesignationPicker,
+            FormField::OfficePicker => $forms->nameOfThePicked($question, $answer) ?? self::NotRecorded,
             FormField::Select => $this->chosen($question, $answer),
             FormField::Multiselect => implode(', ', array_map(
                 fn (mixed $one): string => $this->chosen($question, $one),

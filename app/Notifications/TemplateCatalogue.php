@@ -421,15 +421,18 @@ class TemplateCatalogue
                 // `step.due_by` is the whole sentence or nothing: a hiring request is about
                 // nobody, so its steps have no due date and "It is due by ." is what a bare
                 // date would have left. `step.due_at` stays for anybody who wrote their own.
+                // `step.came_back` is a whole sentence or nothing as well: who sent it back,
+                // or declined the document it issued, and why, as the queue card says it
+                // (module 10 step 3).
                 'tokens' => [
                     'person.name', 'case.number', 'case.what_it_is_about', 'case.link',
-                    'step.name', 'step.due_at', 'step.due_by', 'step.on_behalf_of',
+                    'step.name', 'step.due_at', 'step.due_by', 'step.on_behalf_of', 'step.came_back',
                 ],
                 'subject' => '{{ step.name }} is waiting on you — {{ case.number }}',
                 'body' => <<<'TEXT'
                     {{ person.name }},
 
-                    {{ step.name }} on {{ case.number }}, {{ case.what_it_is_about }}, is now waiting on you{{ step.on_behalf_of }}.{{ step.due_by }}
+                    {{ step.name }} on {{ case.number }}, {{ case.what_it_is_about }}, is now waiting on you{{ step.on_behalf_of }}.{{ step.due_by }}{{ step.came_back }}
 
                     Open it here: {{ case.link }}
 

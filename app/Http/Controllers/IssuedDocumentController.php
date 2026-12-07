@@ -24,7 +24,7 @@ class IssuedDocumentController extends Controller
         return Storage::disk($document->disk)->response(
             $document->path,
             // A slash is refused in a file name, and a leaver's name can carry one ("d/o").
-            str_replace(['/', '\\'], '-', $document->name().', '.$document->case->subject?->name.'.pdf'),
+            str_replace(['/', '\\'], '-', $document->name().', '.$document->case->personName().'.pdf'),
             [
                 'Content-Type' => 'application/pdf',
                 'X-Content-Type-Options' => 'nosniff',

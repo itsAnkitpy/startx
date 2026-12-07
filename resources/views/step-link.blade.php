@@ -13,7 +13,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{{ $step->name }} — {{ $case->tenant->name }}</title>
+    <title>{{ $step->nameForTheirLink() }} — {{ $case->tenant->name }}</title>
     <link rel="icon" href="{{ asset('favicon.svg') }}" type="image/svg+xml">
     <meta name="theme-color" content="#0a0e14">
 
@@ -102,6 +102,10 @@
         .sx-answers button:disabled { opacity: 0.6; cursor: default; }
 
         .sx-note { margin-top: 22px; font-size: 0.82rem; }
+
+        .sx-document { margin-top: 18px; }
+
+        .sx-document a { color: var(--sx-primary-bright); font-weight: 600; }
 
         .sx-refused {
             margin-top: 22px;

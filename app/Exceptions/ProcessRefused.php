@@ -467,6 +467,12 @@ class ProcessRefused extends RuntimeException
         );
     }
 
+    /** A step that names where it sends a case back sends it nowhere else (module 10 step 3). */
+    public static function thatStepSendsBackOnlyTo(string $from, string $only): self
+    {
+        return new self("[{$from}] sends the case back only to [{$only}].");
+    }
+
     /**
      * A cancellation is read years later, so it is stored rather than truncated — and
      * refused in a sentence rather than left to the database to answer with an error.
@@ -825,6 +831,21 @@ class ProcessRefused extends RuntimeException
     public static function aRefusalNeedsAReason(string $document, int $atLeast): self
     {
         return new self("Say why you are refusing the {$document}, in at least {$atLeast} characters.");
+    }
+
+    /** Declining an offer says why, in at least ten characters (P6), as refusing a statement does. */
+    public static function aDeclineNeedsAReason(string $document, int $atLeast): self
+    {
+        return new self("Say why you are declining the {$document}, in at least {$atLeast} characters.");
+    }
+
+    /**
+     * A link step answering a document when there is none waiting: the step that issues it
+     * issued nothing, or it has already been answered some other way.
+     */
+    public static function nothingWaitsForThatAnswer(string $step, string $document): self
+    {
+        return new self("[{$step}] has no {$document} waiting for an answer.");
     }
 
     /*

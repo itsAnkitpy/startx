@@ -26,8 +26,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 use UnitEnum;
 
 /**
- * Where a client company writes the letters a leaver is given, and uploads what they are
- * printed with: the letterhead, a footer strip and the signature.
+ * Where a client company writes the letters a leaver is given and the offer a candidate is
+ * made, and uploads what they are printed with: the letterhead, a footer strip and the signature.
  *
  * **The editor is Filament's, offering only what reaches the PDF.** Bold, italic, underline,
  * two heading sizes, lists and the tokens. No alignment, link, colour or picture, which the
@@ -36,7 +36,7 @@ use UnitEnum;
  * editors again with what is kept.
  *
  * **The preview draws what is on the screen, saved or not**, with made-up details for the
- * leaver, so trying a sentence never changes a letter anybody is given.
+ * person, so trying a sentence never changes a letter anybody is given.
  *
  * @property-read Schema $form
  */
@@ -93,7 +93,7 @@ class Letters extends Page
             ->components([
                 Form::make([
                     Section::make('Letterhead, signature and footer')
-                        ->description('Printed on both letters. Each picture is a PNG or JPEG of at most 2 MB.')
+                        ->description('Printed on every letter. Each picture is a PNG or JPEG of at most 2 MB.')
                         ->columns(2)
                         ->schema([
                             $this->picture('letterhead', 'Letterhead')
@@ -172,7 +172,7 @@ class Letters extends Page
                     // Characters of text. A real letter is about 2,000, and this message comes
                     // long before the letter's own limit refuses one as an error.
                     ->maxLength(20000)
-                    ->mergeTags(Letter::Tokens)
+                    ->mergeTags(Letter::tokensOf($kind))
                     ->activePanel('mergeTags')
                     ->toolbarButtons([
                         ['bold', 'italic', 'underline'],
@@ -201,7 +201,7 @@ class Letters extends Page
                 $setup = LetterSetup::current();
                 $letter = app(Letter::class);
 
-                $pdf = $letter->pdf($letter->page($letter->sampleTokens($person->tenant), $this->data[$kind], [
+                $pdf = $letter->pdf($letter->page($letter->sampleTokens($person->tenant, $kind), $this->data[$kind], [
                     'letterhead' => $this->pictureInTheBox('letterhead', $setup),
                     'footer' => $this->pictureInTheBox('footer', $setup),
                     'signature' => $this->pictureInTheBox('signature', $setup),

@@ -5,6 +5,7 @@ namespace App\Process;
 use App\Exceptions\ProcessRefused;
 use App\Models\FormDefinition;
 use App\Models\FormField;
+use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
 use App\Models\ProcessStep;
 use App\Models\ProcessTemplate;
@@ -177,6 +178,8 @@ final readonly class PublishCheck
             $this->problemsWithItsChasing($step),
             $this->problemsWithWhereItEscalates($step),
             $this->problemsWithWhatItAsks($step),
+            $this->problemsWithWhatItAnswers($step),
+            $this->problemsWithWhereItSendsBack($step),
         );
 
         foreach ($step->open_conditions ?? [] as $set) {
@@ -206,6 +209,81 @@ final readonly class PublishCheck
         }
 
         return $problems;
+    }
+
+    /**
+     * A link step that accepts or declines a document, such as a candidate's offer (module 10
+     * step 3, P6), built so that it can never be answered: the engine would refuse the answer
+     * on the page somebody outside the company is looking at, and the case would wait for ever.
+     *
+     * @return list<string>
+     */
+    private function problemsWithWhatItAnswers(ProcessStep $step): array
+    {
+        $kind = $step->answers();
+        $byLink = $step->participant_kind === 'external';
+
+        if ($kind === null) {
+            return $byLink && in_array('sent_back', (array) $step->allowed_outcomes, true)
+                ? [$this->at($step).' is answered through a link and offers sending back, which a link can do only '
+                    .'by declining a document it shows.']
+                : [];
+        }
+
+        // Only the offer is answered on a step of its own: the database takes an accept or a
+        // decline on no other kind, and a name it does not know at all has nothing to show.
+        if ($kind !== IssuedDocument::OfferLetter) {
+            return [$this->at($step)." answers \"{$kind}\", and the offer letter is the only document a step can answer."];
+        }
+
+        $problems = [];
+        $name = strtolower(IssuedDocument::nameOf($kind));
+
+        if (! $byLink) {
+            $problems[] = $this->at($step)." answers the {$name}, which only a step answered through a link can do.";
+        }
+
+        $issuedBefore = $this->template->steps->contains(fn (ProcessStep $earlier): bool => $earlier->group_no < $step->group_no
+            && in_array($kind, $earlier->issues(), true));
+
+        if (! $issuedBefore) {
+            $problems[] = $this->at($step)." answers the {$name}, and no step before it issues one.";
+        }
+
+        if (array_diff((array) $step->allowed_outcomes, ['approved', 'sent_back']) !== []) {
+            $problems[] = $this->at($step)." answers the {$name}, so it offers only accepting it (approved) "
+                .'and declining it (sent back).';
+        }
+
+        return $problems;
+    }
+
+    /**
+     * A step naming the one step it sends a case back to, which must run before it, or the
+     * step could never be sent back at all (module 10 step 3). Not a step answering a
+     * document, whose decline always goes to the step that issued it: naming any other would
+     * refuse every decline.
+     *
+     * @return list<string>
+     */
+    private function problemsWithWhereItSendsBack(ProcessStep $step): array
+    {
+        $sequence = $step->sendsBackTo();
+
+        if ($sequence === null) {
+            return [];
+        }
+
+        if ($step->answers() !== null) {
+            return [$this->at($step).' answers a document and names a step to send it back to, but a decline '
+                .'always goes back to the step that issued the document.'];
+        }
+
+        $target = $this->template->steps->firstWhere('sequence', $sequence);
+
+        return $target === null || $target->group_no >= $step->group_no
+            ? [$this->at($step)." sends a case back to step {$sequence}, which does not run before it."]
+            : [];
     }
 
     /**
@@ -270,6 +348,7 @@ final readonly class PublishCheck
             FormField::UserPicker => 'employees',
             FormField::OrgUnitPicker => 'departments',
             FormField::DesignationPicker => 'job titles',
+            FormField::OfficePicker => 'offices',
         ];
 
         return $form->fields

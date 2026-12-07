@@ -11,6 +11,7 @@ use App\Models\FormField;
 use App\Models\IssuedDocument;
 use App\Models\Office;
 use App\Models\OrgUnit;
+use App\Models\ProcessCase;
 use App\Models\ProcessStep;
 use App\Models\ProcessTemplate;
 use App\Models\Role;
@@ -762,15 +763,26 @@ class MeridianSeeder extends Seeder
     /**
      * Meridian's onboarding, as far as module 10 has built it: whoever starts it from an
      * approved hiring request types the candidate's details, and the candidate checks their
-     * email and phone through a link to that email. The approvals, the offer, the letters and
-     * the account follow in later steps.
+     * email and phone through a link to that email. The manager they will report to reviews
+     * them, the branch's line-of-business head approves, HR verifies and may send it back to
+     * the manager, HR issues the offer, and the candidate accepts it or declines it through a
+     * link, a decline coming back to HR for a revised offer. The appointment letter, equipment
+     * and the account follow in later steps.
      *
      * The first step is answered as the onboarding opens, by whoever started it, whose right
-     * to is asked of the request before anything opens.
+     * to is asked of the request before anything opens. The office picked there is the
+     * calendar every step's deadline counts against, as an employee's office is on an exit.
+     *
+     * The approvals find the branch from the hiring request's own department, which an
+     * onboarding reads beneath its answers. Every step an employee answers goes to the HR
+     * director when it runs late, as on the exit; the candidate's own steps go to nobody else,
+     * since only the link can answer them, and they are chased with a fresh link instead.
      */
     private function onboardingProcess(): void
     {
         $onboarding = ProcessTemplate::factory()->named('onboarding', 'Onboarding')->about('candidate')->create();
+
+        $lateItGoesTo = ['kind' => 'role_global', 'role' => 'hr_director'];
 
         ProcessStep::factory()->of($onboarding)->at(1, 1)->named('Start the onboarding')
             ->asking($this->onboardingStartForm())
@@ -780,10 +792,34 @@ class MeridianSeeder extends Seeder
             ->asking($this->candidateDetailsForm())
             ->external()->offering('approved')->dueIn(72)->create();
 
+        ProcessStep::factory()->of($onboarding)->at(3, 3)->named('Manager review')
+            ->heldByTheManagerNamedIn('reports_to')
+            ->offering('approved', 'rejected')->dueIn(48)->escalatingTo($lateItGoesTo)->create();
+
+        ProcessStep::factory()->of($onboarding)->at(4, 4)->named('Line-of-business approval')
+            ->heldByTheRole('lob_head', 'department')
+            ->offering('approved', 'rejected')->dueIn(48)->escalatingTo($lateItGoesTo)->create();
+
+        ProcessStep::factory()->of($onboarding)->at(5, 5)->named('HR verification')
+            ->heldByTheRole('hr_head', 'department')->sendingBackTo(3)
+            ->offering('approved', 'rejected', 'sent_back')->dueIn(48)->escalatingTo($lateItGoesTo)->create();
+
+        ProcessStep::factory()->of($onboarding)->at(6, 6)->named('Issue the offer')
+            ->asking($this->offerTermsForm())
+            ->heldByTheRole('hr_head', 'department')->issuing(IssuedDocument::OfferLetter)
+            ->offering('approved', 'rejected')->dueIn(48)->escalatingTo($lateItGoesTo)->create();
+
+        ProcessStep::factory()->of($onboarding)->at(7, 7)->named('Candidate answers the offer')
+            ->external()->answering(IssuedDocument::OfferLetter)
+            ->offering('approved', 'sent_back')->dueIn(72)->create();
+
         $onboarding->publish();
     }
 
-    /** The candidate as whoever starts the onboarding knows them, by the names the person's record uses. */
+    /**
+     * The candidate as whoever starts the onboarding knows them, by the names the person's
+     * record uses, and where they will work and whom they will report to.
+     */
     private function onboardingStartForm(): FormDefinition
     {
         $form = FormDefinition::factory()->named('onboarding_start', 'Starting an onboarding')->create();
@@ -797,6 +833,32 @@ class MeridianSeeder extends Seeder
         $this->contactQuestions($form, 3);
 
         FormField::factory()->on($form)->at(5)->required()
+            ->asking('joining_date', 'Joining date', FormField::Date)->create();
+
+        FormField::factory()->on($form)->at(6)->required()
+            ->asking(ProcessCase::CandidateOffice, 'Office', FormField::OfficePicker)->create();
+
+        FormField::factory()->on($form)->at(7)->required()
+            ->asking('reports_to', 'Reports to', FormField::UserPicker)->create();
+
+        $form->publish();
+
+        return $form;
+    }
+
+    /**
+     * What HR offers, typed afresh on every offer so a revised one can change either: the pay,
+     * named as the hiring request names its budget so the offer's figure is the one read
+     * after it, and the joining date, named as at the start so the latest one stands.
+     */
+    private function offerTermsForm(): FormDefinition
+    {
+        $form = FormDefinition::factory()->named('offer_terms', 'The offer')->create();
+
+        FormField::factory()->on($form)->at(1)->required()
+            ->asking('annual_ctc', 'Annual pay offered', FormField::Money)->create();
+
+        FormField::factory()->on($form)->at(2)->required()
             ->asking('joining_date', 'Joining date', FormField::Date)->create();
 
         $form->publish();

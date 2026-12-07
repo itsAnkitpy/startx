@@ -117,17 +117,18 @@
             @if ($nobodyHolds)
                 <x-filament::callout color="warning" icon="heroicon-m-exclamation-triangle">
                     <x-slot name="heading">
-                        Nobody holds the role this step asked for, so it came to you as the
-                        company's stand-in. You can act on it, and appointing somebody to
-                        the role is the real fix.
+                        Nobody else can take this step, so it came to you as the company's
+                        stand-in. Either nobody holds the role it asked for, and appointing
+                        somebody to it is the real fix, or the only person who does is the
+                        one this case is about or whoever started it. You can act on it.
                     </x-slot>
                 </x-filament::callout>
             @endif
 
             <p class="text-sm text-gray-500 dark:text-gray-400">
                 {{ $case->template->name }}
-                @if ($case->subject)
-                    — about {{ $case->subject->name }}
+                @if ($case->personName())
+                    — about {{ $case->personName() }}
                 @endif
             </p>
 

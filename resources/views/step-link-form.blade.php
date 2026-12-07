@@ -11,7 +11,7 @@
             from here. This link has now been used and will not open again.
         </p>
     @else
-        <h1>{{ $step->name }}</h1>
+        <h1>{{ $step->nameForTheirLink() }}</h1>
 
         <p>
             {{ $case->tenant->name }} has asked you to answer this
@@ -28,6 +28,15 @@
             <p class="sx-refused" role="alert">{{ $message }}</p>
         @enderror
 
+        {{-- The document the step answers, such as their offer, opened through this link. --}}
+        @if ($document)
+            <p class="sx-document">
+                <a href="{{ route('step-link.document', $token) }}" target="_blank" rel="noopener">
+                    Open your {{ strtolower($document->name()) }} (PDF)
+                </a>
+            </p>
+        @endif
+
         <div class="sx-questions">
             @foreach ($questions as $field)
                 <div wire:key="question-{{ $field->getKey() }}">
@@ -40,8 +49,20 @@
         </div>
 
         {{-- A step offering nothing but approval is somebody sending their details, such as
-             a candidate's, so its one button says so rather than "Approved". --}}
+             a candidate's, so its one button says so rather than "Approved". A step
+             answering a document accepts or declines it, and a decline says why. --}}
         @php($outcomes = (array) ($step->allowed_outcomes ?? []))
+        @php($words = $document ? ['approved' => 'Accept', 'sent_back' => 'Decline'] : [])
+
+        @if ($document && in_array('sent_back', $outcomes, true))
+            <div class="sx-questions">
+                <x-filament-forms::field-wrapper id="decline-reason" label="If you decline, say why" state-path="reason">
+                    <x-filament::input.wrapper :valid="! $errors->has('reason')" class="fi-fo-textarea">
+                        <textarea id="decline-reason" rows="3" wire:model="reason"></textarea>
+                    </x-filament::input.wrapper>
+                </x-filament-forms::field-wrapper>
+            </div>
+        @endif
 
         <div class="sx-answers">
             @foreach ($outcomes as $outcome)
@@ -50,7 +71,7 @@
                     wire:click="answer('{{ $outcome }}')"
                     wire:loading.attr="disabled"
                     @class(['sx-no' => $outcome !== 'approved'])
-                >{{ $outcomes === ['approved'] ? 'Send' : ucfirst(str_replace('_', ' ', $outcome)) }}</button>
+                >{{ $words[$outcome] ?? ($outcomes === ['approved'] ? 'Send' : ucfirst(str_replace('_', ' ', $outcome))) }}</button>
             @endforeach
         </div>
 

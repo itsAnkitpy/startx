@@ -89,6 +89,42 @@ class ProcessStep extends Model
     }
 
     /**
+     * The document a link step shows and answers, as its completion actions name it:
+     * `[{"answer": "offer_letter"}]` (module 10 step 3, P6). Approving it accepts the latest one
+     * of that kind on the case, and sending it back declines it, to the step that issued it.
+     *
+     * @return string|null one of {@see IssuedDocument}'s kinds
+     */
+    public function answers(): ?string
+    {
+        return array_column((array) $this->on_complete, 'answer')[0] ?? null;
+    }
+
+    /**
+     * The step as the person answering it through their link reads it: their document, as
+     * "Your offer letter", where the step answers one, rather than a name written for the
+     * company's own staff, such as "Candidate answers the offer" (module 10 step 3).
+     */
+    public function nameForTheirLink(): string
+    {
+        $kind = $this->answers();
+
+        return $kind === null ? $this->name : 'Your '.strtolower(IssuedDocument::nameOf($kind));
+    }
+
+    /**
+     * The one earlier step this step sends a case back to, as its completion actions name it:
+     * `[{"send_back_to": 3}]`, HR verification sending a dispute to the manager's review (module
+     * 10 step 3). Null lets it go back to any earlier step the case needed.
+     */
+    public function sendsBackTo(): ?int
+    {
+        $sequence = array_column((array) $this->on_complete, 'send_back_to')[0] ?? null;
+
+        return $sequence === null ? null : (int) $sequence;
+    }
+
+    /**
      * What this step asks. Null is the default and means it asks nothing — a manager
      * sign-off that is only a decision needs no form.
      */

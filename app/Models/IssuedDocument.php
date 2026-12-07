@@ -38,11 +38,18 @@ class IssuedDocument extends Model
      */
     public const TaxCertificate = 'tax_certificate';
 
+    /**
+     * A candidate's offer (module 10 step 3, P7), drawn from the company's wording. Answered
+     * through the onboarding's own step and its link (P6), never through the documents link.
+     */
+    public const OfferLetter = 'offer_letter';
+
     /** Each answer the recipient may give, as their button reads and as the answer reads after. */
     public const Answers = [
         'received' => ['Received', 'Received'],
         'accepted' => ['Accept', 'Accepted'],
         'refused' => ['Refuse', 'Refused'],
+        'declined' => ['Decline', 'Declined'],
     ];
 
     /**
@@ -50,13 +57,16 @@ class IssuedDocument extends Model
      * (P7), and the answers its recipient may give (P9): a letter opens for whoever may see
      * the person and is only received; the statement opens only for whoever may see the
      * money on it, and is accepted or refused; the tax certificate opens only for whoever may
-     * also read tax numbers (P17), and is only received.
+     * also read tax numbers (P17), and is only received. The offer carries the candidate's pay,
+     * so it opens only for whoever started the onboarding or may see the money over its
+     * department, and is answered on its own step, so the documents link offers no answer to it.
      */
     private const Kinds = [
         self::RelievingLetter => ['Relieving letter', 'view', ['received']],
         self::ExperienceLetter => ['Experience letter', 'view', ['received']],
         self::SettlementStatement => ['Settlement statement', 'viewSettlement', ['accepted', 'refused']],
         self::TaxCertificate => ['Yearly salary tax certificate', 'viewTaxCertificate', ['received']],
+        self::OfferLetter => ['Offer letter', 'viewOffer', []],
     ];
 
     /**
@@ -109,6 +119,21 @@ class IssuedDocument extends Model
     public function answersOffered(): array
     {
         return self::Kinds[$this->kind][2];
+    }
+
+    /**
+     * Whether a kind is answered through the documents link, rather than not at all or on a
+     * step of its own as the offer is.
+     */
+    public static function answeredThroughTheirLink(string $kind): bool
+    {
+        return self::Kinds[$kind][2] !== [];
+    }
+
+    /** Whether it still waits for an answer through the documents link. */
+    public function waitsOnTheirLink(): bool
+    {
+        return $this->answer === null && self::answeredThroughTheirLink($this->kind);
     }
 
     /** Where it stands, as a person reads it: "Received on 27 November 2026", or nothing yet. */
