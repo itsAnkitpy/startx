@@ -4,6 +4,7 @@ namespace App\Process;
 
 use App\Exceptions\ProcessRefused;
 use App\Models\CaseEvent;
+use App\Models\EmployeeStatutoryId;
 use App\Models\EmploymentRecord;
 use App\Models\ProcessCase;
 use App\Models\Role;
@@ -12,6 +13,7 @@ use App\Models\User;
 use App\Notifications\PasswordLink;
 use App\Settings\Settings;
 use Filament\Facades\Filament;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
@@ -25,10 +27,11 @@ use Throwable;
  * creates the person from what the onboarding collected, and the one place PHP knows the
  * names those answers are kept under.
  *
- * Nothing is typed twice. The name, date of birth, personal email and phone are the
- * candidate's own latest answers (P15); the department, designation and employment type the
- * hiring request's; the office, manager and joining date the onboarding's. HR types only the
- * work email, and the code, which comes filled in from the company's pattern (P16).
+ * Nothing is typed twice. The name, date of birth, personal email, phone and tax and bank
+ * numbers are the candidate's own latest answers (P15); the department, designation and
+ * employment type the hiring request's; the office, manager and joining date the onboarding's.
+ * HR types only the work email, and the code, which comes filled in from the company's
+ * pattern (P16).
  */
 final class NewEmployee
 {
@@ -197,6 +200,15 @@ final class NewEmployee
         $person->roleAssignments()->create([
             'role_id' => Role::query()->where('key', Role::EmployeeKey)->firstOrFail()->getKey(),
         ]);
+
+        // Their tax and bank numbers, kept encrypted on the onboarding (module 10 step 5), into
+        // their own record through its rules, the only place they are shown from now on. A
+        // number left unanswered, such as a UAN on a first job, makes no row.
+        foreach (array_intersect_key($all, array_flip(EmployeeStatutoryId::Types)) as $kind => $kept) {
+            if (is_string($kept)) {
+                $person->statutoryIds()->create(['type' => $kind, 'value' => Crypt::decryptString($kept)]);
+            }
+        }
 
         $case->forceFill([
             'subject_user_id' => $person->getKey(),

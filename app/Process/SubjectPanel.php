@@ -2,6 +2,7 @@
 
 namespace App\Process;
 
+use App\Models\EmployeeStatutoryId;
 use App\Models\FormField;
 use App\Models\ProcessCase;
 use Carbon\CarbonImmutable;
@@ -144,7 +145,9 @@ final class SubjectPanel
         $facts = [];
 
         foreach ($forms->fields($first) as $question) {
-            if (array_key_exists($question->key, $answers)) {
+            // A tax or bank number is kept encrypted and shown on no onboarding screen (module
+            // 10 step 5), so a first step asking for one does not print it here.
+            if (array_key_exists($question->key, $answers) && ! in_array($question->key, EmployeeStatutoryId::Types, true)) {
                 $facts[$question->label] = $this->inWords($question, $answers[$question->key], $forms);
             }
         }

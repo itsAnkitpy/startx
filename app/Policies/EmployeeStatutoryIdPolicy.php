@@ -57,10 +57,11 @@ class EmployeeStatutoryIdPolicy
     }
 
     /**
-     * Removing one takes nothing out of anybody's history — no case, letter or job row
-     * keeps a copy of a tax or bank number, unlike a designation's words. So a client who
-     * typed the wrong one can take it out again, which is the same answer an office's
-     * closed dates got for the same reason.
+     * Removing one takes nothing out of anybody's history — no letter or job row keeps a
+     * copy of a tax or bank number, unlike a designation's words, and the onboarding that
+     * collected it keeps its own, encrypted and shown to nobody (module 10 step 5). So a
+     * client who typed the wrong one can take it out again, which is the same answer an
+     * office's closed dates got for the same reason.
      *
      * Narrowed to the part of the structure the person belongs to, exactly as
      * {@see EmployeeStatutoryId::valueFor()} narrows reading the value. Asked without

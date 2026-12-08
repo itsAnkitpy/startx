@@ -3,7 +3,6 @@
 use App\Exceptions\ProcessRefused;
 use App\Filament\Auth\RequestPasswordReset;
 use App\Filament\Auth\ResetPassword;
-use App\Filament\Pages\AnswerThroughALink;
 use App\Filament\Pages\MyQueue;
 use App\Filament\Resources\Cases\Pages\ViewCase;
 use App\Models\EmploymentRecord;
@@ -15,7 +14,6 @@ use App\Models\ProcessTemplate;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Notifications\PasswordLink;
-use App\Process\CaseEngine;
 use App\Process\CaseHistory;
 use App\Process\NewEmployee;
 use App\Process\Onboarding;
@@ -50,37 +48,6 @@ beforeEach(function () {
 
     Storage::fake(config('startx.documents_disk'));
 });
-
-/** Approved and offered, she accepts, and Priya issues her appointment letter. */
-function ashaIsAppointed(string $joining): void
-{
-    ashaIsStarted();
-    ashaIsApproved();
-    priyaOffersAsha(joining: $joining);
-
-    Livewire::test(AnswerThroughALink::class, ['token' => theLastLinkSentTo('asha@personal.example')])
-        ->call('answer', 'approved')
-        ->assertHasNoErrors();
-
-    (new CaseEngine)->decide(ashasOnboarding(), 8, 'approved', whoMayHire('priya'));
-}
-
-/** Chandni, holding IT and Admin, gets both ready. */
-function itAndAdminAreReady(): void
-{
-    $engine = new CaseEngine;
-
-    $engine->decide(ashasOnboarding(), 9, 'approved', whoMayHire('chandni'), ['notes' => 'Laptop imaged.']);
-    $engine->decide(ashasOnboarding(), 10, 'approved', whoMayHire('chandni'));
-}
-
-function priyaCreatesAsha(array $answers = []): void
-{
-    (new CaseEngine)->decide(ashasOnboarding(), 11, 'approved', whoMayHire('priya'), [
-        'work_email' => 'asha@meridian.test',
-        ...$answers,
-    ]);
-}
 
 /** The last link to her documents sent to this address. */
 function theDocumentsTokenSentTo(string $address): ?string

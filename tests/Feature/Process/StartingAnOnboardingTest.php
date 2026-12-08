@@ -319,6 +319,8 @@ it('frees a position once its onboarding is turned down', function () {
     TenantContext::run($this->meridian, function () use ($token) {
         Livewire::test(AnswerThroughALink::class, ['token' => $token])
             ->set('answers.date_of_birth', '1998-05-14')
+            ->set('answers.bank_account', '50100234567890')
+            ->set('answers.ifsc', 'HDFC0001234')
             ->call('answer', 'approved')
             ->assertHasNoErrors();
 
@@ -373,6 +375,8 @@ it('shows the candidate their email and phone back, and later links go to the co
             ->set('answers.personal_email', 'asha.verma@personal.example')
             ->set('answers.personal_phone', '+91 98100 00002')
             ->set('answers.date_of_birth', '1998-05-14')
+            ->set('answers.bank_account', '50100234567890')
+            ->set('answers.ifsc', 'HDFC0001234')
             ->call('answer', 'approved')
             ->assertHasNoErrors()
             ->assertSee('your answer is recorded');

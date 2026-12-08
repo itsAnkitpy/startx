@@ -914,6 +914,17 @@ class MeridianSeeder extends Seeder
         FormField::factory()->on($form)->at(3)->required()
             ->asking(NewEmployee::DateOfBirth, 'Date of birth', FormField::Date)->create();
 
+        // Their tax and bank numbers, under the names their record keeps them by (module 10
+        // step 5). Somebody may have no PAN yet, and a first job has no UAN.
+        FormField::factory()->on($form)->at(4)->asking('pan', 'PAN, if you have one')->create();
+
+        FormField::factory()->on($form)->at(5)->required()->asking('bank_account', 'Bank account number')->create();
+
+        FormField::factory()->on($form)->at(6)->required()->asking('ifsc', 'IFSC of your bank branch')->create();
+
+        FormField::factory()->on($form)->at(7)
+            ->asking('universal_account_number', 'UAN (provident fund), if you have one')->create();
+
         $form->publish();
 
         return $form;

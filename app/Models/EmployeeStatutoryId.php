@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * The identifiers a client has to hand to payroll or print on a letter, and nothing
@@ -54,6 +55,7 @@ class EmployeeStatutoryId extends Model
         'provident_fund',
         'state_insurance',
         'bank_account',
+        'ifsc',
         'passport',
         'driving_licence',
     ];
@@ -76,6 +78,18 @@ class EmployeeStatutoryId extends Model
     private const TwelveDigitTypes = ['universal_account_number', 'bank_account'];
 
     /**
+     * The kinds with a fixed shape: the pattern a value matches once trimmed and in capitals,
+     * and what is said under the box when it does not (module 10 step 5). A PAN is five
+     * letters, four digits and a letter (Income Tax Department); an IFSC eleven characters,
+     * the fifth a zero (RBI); a UAN twelve digits (EPFO).
+     */
+    private const Shapes = [
+        'pan' => ['/^[A-Z]{5}[0-9]{4}[A-Z]$/', 'A PAN is five letters, four digits and a letter, like ABCDE1234F.'],
+        'ifsc' => ['/^[A-Z]{4}0[A-Z0-9]{6}$/', 'An IFSC is eleven letters and digits, the fifth a zero, like HDFC0001234.'],
+        'universal_account_number' => ['/^[0-9]{12}$/', 'A UAN is twelve digits.'],
+    ];
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array
@@ -90,8 +104,28 @@ class EmployeeStatutoryId extends Model
     {
         static::saving(function (self $identifier): void {
             $identifier->refuseUnknownType();
+            $identifier->keptInItsShape();
             $identifier->refuseAadhaarNumber();
         });
+    }
+
+    /**
+     * What is wrong with a value typed for one kind, in words for the box it was typed in, or
+     * null when nothing is. The one rule for every box that takes a number: the candidate's
+     * link, the queue, and the tax and bank tab (module 10 step 5).
+     *
+     * The Aadhaar refusal first, with the same exception for the two twelve-digit kinds
+     * {@see refuseAadhaarNumber()} makes, then the kind's shape if it has one.
+     */
+    public static function whatIsWrongWith(string $type, string $value): ?string
+    {
+        if (! in_array($type, self::TwelveDigitTypes, true) && AadhaarVerification::looksLikeANumber($value)) {
+            return 'That looks like an Aadhaar number, which is never stored here.';
+        }
+
+        [$pattern, $said] = self::Shapes[$type] ?? [null, null];
+
+        return $pattern === null || preg_match($pattern, mb_strtoupper(trim($value))) === 1 ? null : $said;
     }
 
     public function user(): BelongsTo
@@ -102,6 +136,12 @@ class EmployeeStatutoryId extends Model
     public function verifiedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'verified_by');
+    }
+
+    /** Every time somebody was shown the whole number, kept even after the number is removed. */
+    public function reveals(): HasMany
+    {
+        return $this->hasMany(StatutoryIdReveal::class, 'employee_statutory_id');
     }
 
     /**
@@ -150,6 +190,17 @@ class EmployeeStatutoryId extends Model
 
         if (! in_array($type, self::Types, true)) {
             throw EmployeeRecordRefused::unknownStatutoryType($type);
+        }
+    }
+
+    /**
+     * A kind with a fixed shape is kept trimmed and in capitals, so "abcde1234f" typed on a
+     * phone is stored as the PAN it is, and the tab shows its last four as they are printed.
+     */
+    private function keptInItsShape(): void
+    {
+        if (array_key_exists((string) $this->getAttribute('type'), self::Shapes)) {
+            $this->setAttribute('value', mb_strtoupper(trim((string) $this->getAttribute('value'))));
         }
     }
 

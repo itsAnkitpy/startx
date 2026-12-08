@@ -2,8 +2,8 @@
 
 namespace App\Filament\Resources\Users\RelationManagers;
 
-use App\Models\AadhaarVerification;
 use App\Models\EmployeeStatutoryId;
+use App\Models\StatutoryIdReveal;
 use App\Models\User;
 use Closure;
 use Filament\Actions\Action;
@@ -15,6 +15,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Filament\Support\Facades\FilamentTimezone;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
@@ -38,8 +39,12 @@ use Illuminate\Support\Str;
  *
  * Nothing here is edited. An edit form fills its boxes from the record, which would hand
  * over a value the reader exists to withhold, so a wrong number is removed and entered
- * again. Removing one takes nothing out of anybody's history: no case, letter or job row
- * keeps a copy of a tax or bank number.
+ * again. Removing one takes nothing out of anybody's history: no letter or job row keeps a
+ * copy, and the onboarding that collected it keeps its own, encrypted and shown to nobody
+ * (module 10 step 5).
+ *
+ * Every time the whole number is shown is recorded and listed under "Who has looked", kept
+ * even after the number is removed (module 10 step 5).
  */
 class StatutoryNumbersRelationManager extends RelationManager
 {
@@ -57,6 +62,7 @@ class StatutoryNumbersRelationManager extends RelationManager
         'provident_fund' => 'Provident fund account',
         'state_insurance' => 'State insurance (ESI) number',
         'bank_account' => 'Bank account number',
+        'ifsc' => 'IFSC — bank branch code',
         'passport' => 'Passport number',
         'driving_licence' => 'Driving licence number',
     ];
@@ -87,7 +93,7 @@ class StatutoryNumbersRelationManager extends RelationManager
                     ->helperText('Stored encrypted, and shown only to somebody whose role carries reading these.')
                     ->required()
                     ->maxLength(255)
-                    ->rule(fn (Get $get): Closure => self::notAnAadhaarNumber($get)),
+                    ->rule(fn (Get $get): Closure => self::whatTheKindTakes($get)),
             ]);
     }
 
@@ -127,13 +133,29 @@ class StatutoryNumbersRelationManager extends RelationManager
                     ->label('Show the whole number')
                     ->icon(Heroicon::OutlinedEye)
                     ->modalHeading('The whole number')
-                    ->modalDescription('On screen only for as long as this stays open. It is not written to any log.')
+                    ->modalDescription('On screen only for as long as this stays open. That you looked, and when, is listed under "Who has looked".')
                     ->modalSubmitAction(false)
                     ->modalCancelActionLabel('Close')
                     ->infolist([
                         TextEntry::make('value')
                             ->label(fn (EmployeeStatutoryId $record): string => self::Kinds[$record->type] ?? 'The number')
-                            ->state(fn (EmployeeStatutoryId $record): string => $record->valueFor($this->actor()))
+                            // The look is recorded here, where the number is drawn, and not on
+                            // opening: the browser can write which pop-up is open without asking
+                            // the server to open it, which skips everything Filament does on
+                            // opening (the security review of 8 December).
+                            ->state(function (EmployeeStatutoryId $record): string {
+                                $shown = $record->valueFor($this->actor());
+
+                                if ($shown !== EmployeeStatutoryId::Withheld) {
+                                    $record->reveals()->create([
+                                        'user_id' => $record->user_id,
+                                        'type' => $record->type,
+                                        'looked_by' => $this->actor()->getKey(),
+                                    ]);
+                                }
+
+                                return $shown;
+                            })
                             ->copyable(),
                     ])
                     // Hidden outright rather than opening on the withheld marker: the list
@@ -142,10 +164,33 @@ class StatutoryNumbersRelationManager extends RelationManager
                     ->visible(fn (EmployeeStatutoryId $record): bool => $record->valueFor($this->actor())
                         !== EmployeeStatutoryId::Withheld),
 
+                Action::make('whoHasLooked')
+                    ->label('Who has looked')
+                    ->icon(Heroicon::OutlinedClock)
+                    ->modalHeading('Who has looked')
+                    ->modalDescription('Everybody shown the whole number, newest first. Kept for good.')
+                    ->modalSubmitAction(false)
+                    ->modalCancelActionLabel('Close')
+                    ->infolist([
+                        TextEntry::make('looks')
+                            ->hiddenLabel()
+                            // Asked again here, because the browser can open this pop-up without
+                            // the visibility below being checked (the security review of 8 December).
+                            ->state(fn (EmployeeStatutoryId $record): array => $record->valueFor($this->actor()) === EmployeeStatutoryId::Withheld ? [] : $record->reveals()
+                                ->with('lookedBy')->latest('id')->get()
+                                ->map(fn (StatutoryIdReveal $look): string => $look->lookedBy->name.', '
+                                    .$look->created_at->timezone(FilamentTimezone::get())->format('j F Y \a\t g:i a'))
+                                ->all())
+                            ->listWithLineBreaks()
+                            ->placeholder('Nobody has been shown it yet.'),
+                    ])
+                    ->visible(fn (EmployeeStatutoryId $record): bool => $record->valueFor($this->actor())
+                        !== EmployeeStatutoryId::Withheld),
+
                 DeleteAction::make()
                     ->label('Remove')
                     ->modalHeading('Remove this number')
-                    ->modalDescription('Nothing else in the product keeps a copy of it, so removing it takes nothing out of their history.'),
+                    ->modalDescription('The onboarding that collected it keeps its own copy, encrypted and shown to nobody, and who has looked at it is kept. Removing it takes nothing out of their history.'),
             ]);
     }
 
@@ -198,32 +243,25 @@ class StatutoryNumbersRelationManager extends RelationManager
     }
 
     /**
-     * Refuse an Aadhaar number written into one of these boxes, in ordinary words.
+     * Refuse an Aadhaar number, or a number not shaped as its kind is, under the box and in
+     * ordinary words: the same rule the candidate's link applies (module 10 step 5).
      *
-     * The record refuses it too, and would otherwise reach a client as an error page. This
-     * product deliberately holds no Aadhaar number at all — there is no heading to store one
-     * under, which is the point.
-     *
-     * Says nothing while the kind above is empty, and nothing for the two kinds that are
-     * themselves twelve digits long: a provident-fund universal account number and plenty of
-     * real Indian bank accounts are twelve digits, so refusing there would reject genuine
-     * numbers. The record makes the same exception for the same reason.
+     * The record refuses an Aadhaar number too, and would otherwise reach a client as an error
+     * page. Says nothing while the kind above is empty.
      */
-    private static function notAnAadhaarNumber(Get $get): Closure
+    private static function whatTheKindTakes(Get $get): Closure
     {
         return static function (string $attribute, mixed $value, Closure $fail) use ($get): void {
             $kind = (string) $get('type');
 
-            if (blank($kind) || ! array_key_exists($kind, self::Kinds)) {
+            if (! array_key_exists($kind, self::Kinds)) {
                 return;
             }
 
-            if (in_array($kind, ['universal_account_number', 'bank_account'], true)) {
-                return;
-            }
+            $wrong = EmployeeStatutoryId::whatIsWrongWith($kind, (string) $value);
 
-            if (AadhaarVerification::looksLikeANumber((string) $value)) {
-                $fail('That looks like an Aadhaar number, and this product never stores one — there is no heading here it belongs under.');
+            if ($wrong !== null) {
+                $fail($wrong);
             }
         };
     }

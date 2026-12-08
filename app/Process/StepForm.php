@@ -4,14 +4,17 @@ namespace App\Process;
 
 use App\Exceptions\ProcessRefused;
 use App\Models\Designation;
+use App\Models\EmployeeStatutoryId;
 use App\Models\FormField;
 use App\Models\Office;
 use App\Models\OrgUnit;
 use App\Models\ProcessCase;
 use App\Models\ProcessStep;
 use App\Models\User;
+use Closure;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -197,6 +200,19 @@ class StepForm
                 // Each chosen value, not the list. Written separately because Laravel
                 // checks the members of an array under their own key.
                 $rules[$field->key.'.*'] = [Rule::in($field->choices())];
+            }
+
+            // A question under one of the names the person's tax and bank numbers are kept
+            // under is held to the record's own rule (module 10 step 5). An attached document
+            // is not a number and is left to the rules above.
+            if (in_array($field->key, EmployeeStatutoryId::Types, true)) {
+                $rules[$field->key][] = static function (string $attribute, mixed $value, Closure $fail) use ($field): void {
+                    $wrong = is_scalar($value) ? EmployeeStatutoryId::whatIsWrongWith($field->key, (string) $value) : null;
+
+                    if ($wrong !== null) {
+                        $fail($wrong);
+                    }
+                };
             }
         }
 
@@ -397,7 +413,33 @@ class StepForm
         // about files can read.
         $this->refuseUnlessTheAnswersFit($step, $kept, $finishingTheStep, $standing);
 
-        return $this->withDocumentsPutAway($step, $asking, $kept);
+        return $this->withNumbersEncrypted($this->withDocumentsPutAway($step, $asking, $kept));
+    }
+
+    /**
+     * A tax or bank number answered here is kept encrypted, the one place every answer passes
+     * through on its way to the row (module 10 step 5).
+     *
+     * No onboarding screen or email shows one. The numbers are first read where the person's
+     * account is created, which copies them into the person's own record
+     * ({@see NewEmployee::create()}), and the screens that put a step's answers back on the
+     * page leave them out. A condition can still ask whether one was given, never what it is.
+     *
+     * A document under one of those names is a note of where a file went, not a number, and is
+     * left alone.
+     *
+     * @param  array<string, mixed>  $kept
+     * @return array<string, mixed>
+     */
+    private function withNumbersEncrypted(array $kept): array
+    {
+        foreach (array_intersect_key($kept, array_flip(EmployeeStatutoryId::Types)) as $key => $answer) {
+            if (is_scalar($answer) && ! is_bool($answer)) {
+                $kept[$key] = Crypt::encryptString((string) $answer);
+            }
+        }
+
+        return $kept;
     }
 
     /**

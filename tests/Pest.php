@@ -422,6 +422,9 @@ function ashaIsStarted(array $over = [], string $by = 'anjali'): void
 
     Livewire::test(AnswerThroughALink::class, ['token' => theLastLinkSentTo('asha@personal.example')])
         ->set('answers.date_of_birth', '1998-05-14')
+        ->set('answers.pan', 'ABCPV1234K')
+        ->set('answers.bank_account', '50100234567890')
+        ->set('answers.ifsc', 'HDFC0001234')
         ->call('answer', 'approved')
         ->assertHasNoErrors();
 }
@@ -466,4 +469,39 @@ function mailsTo(string $address): array
 function ashasOffers(): array
 {
     return IssuedDocument::query()->where('case_id', ashasOnboarding()->getKey())->orderBy('id')->get()->all();
+}
+
+/*
+| Her appointment and her account, from module 10 step 4 on.
+*/
+
+/** Approved and offered, she accepts, and Priya issues her appointment letter. */
+function ashaIsAppointed(string $joining): void
+{
+    ashaIsStarted();
+    ashaIsApproved();
+    priyaOffersAsha(joining: $joining);
+
+    Livewire::test(AnswerThroughALink::class, ['token' => theLastLinkSentTo('asha@personal.example')])
+        ->call('answer', 'approved')
+        ->assertHasNoErrors();
+
+    (new CaseEngine)->decide(ashasOnboarding(), 8, 'approved', whoMayHire('priya'));
+}
+
+/** Chandni, holding IT and Admin, gets both ready. */
+function itAndAdminAreReady(): void
+{
+    $engine = new CaseEngine;
+
+    $engine->decide(ashasOnboarding(), 9, 'approved', whoMayHire('chandni'), ['notes' => 'Laptop imaged.']);
+    $engine->decide(ashasOnboarding(), 10, 'approved', whoMayHire('chandni'));
+}
+
+function priyaCreatesAsha(array $answers = []): void
+{
+    (new CaseEngine)->decide(ashasOnboarding(), 11, 'approved', whoMayHire('priya'), [
+        'work_email' => 'asha@meridian.test',
+        ...$answers,
+    ]);
 }

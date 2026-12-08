@@ -15,11 +15,14 @@ use App\Models\EmploymentRecord;
 use App\Models\Office;
 use App\Models\OrgUnit;
 use App\Models\Role;
+use App\Models\StatutoryIdReveal;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Tenancy\TenantContext;
+use Carbon\CarbonImmutable;
 use Database\Seeders\MeridianSeeder;
 use Filament\Actions\Testing\TestAction;
+use Illuminate\Database\QueryException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -599,6 +602,132 @@ it('refuses an Aadhaar number written into a tax number box, under the box', fun
             ->assertHasNoActionErrors();
 
         expect($priya->statutoryIds()->count())->toBe(1);
+    });
+});
+
+it('records each look at a whole number, lists it under "Who has looked", and keeps it after the number is removed', function () {
+    TenantContext::run($this->meridian, function () {
+        $priya = whoIsOnMeridiansPayroll('priya');
+        $chandni = whoIsOnMeridiansPayroll('chandni');
+
+        $account = EmployeeStatutoryId::create([
+            'user_id' => $priya->getKey(),
+            'type' => 'bank_account',
+            'country' => 'IN',
+            'value' => '50100234567890',
+        ]);
+
+        $numbersAsSeenBy = fn (User $reader) => Livewire::actingAs($reader)
+            ->test(StatutoryNumbersRelationManager::class, [
+                'ownerRecord' => $priya,
+                'pageClass' => EditUser::class,
+            ]);
+
+        // Rakesh may not read it. Asking the server to open it anyway, past the hidden
+        // button, shows him nothing and records nothing.
+        $numbersAsSeenBy(whoIsOnMeridiansPayroll('rakesh'))
+            ->assertActionHidden(TestAction::make('whoHasLooked')->table($account))
+            ->call('mountAction', 'showTheWholeNumber', [], ['table' => true, 'recordKey' => $account->getKey()])
+            ->assertSet('mountedActions', []);
+
+        expect(StatutoryIdReveal::query()->count())->toBe(0);
+
+        // The whole number is not in Chandni's page, nor in what Livewire keeps of it, until
+        // she asks for it.
+        expect($numbersAsSeenBy($chandni)->html(false))->toContain('•••• 7890')->not->toContain('50100234567890');
+
+        $numbersAsSeenBy($chandni)
+            ->mountAction(TestAction::make('whoHasLooked')->table($account))
+            ->assertMountedActionModalSee('Nobody has been shown it yet.');
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-08 14:05', $chandni->timezone ?? 'Asia/Kolkata'));
+
+        $numbersAsSeenBy($chandni)
+            ->mountAction(TestAction::make('showTheWholeNumber')->table($account))
+            ->assertMountedActionModalSee(['50100234567890', 'is listed under "Who has looked"']);
+
+        $look = StatutoryIdReveal::query()->sole();
+
+        expect($look->employee_statutory_id)->toBe($account->getKey())
+            ->and($look->user_id)->toBe($priya->getKey())
+            ->and($look->type)->toBe('bank_account')
+            ->and($look->looked_by)->toBe($chandni->getKey());
+
+        $numbersAsSeenBy($chandni)
+            ->mountAction(TestAction::make('whoHasLooked')->table($account))
+            ->assertMountedActionModalSee('Chandni Verma, 8 December 2026 at 2:05 pm');
+
+        // Removing the number keeps who looked at it, and nobody takes a look away.
+        $numbersAsSeenBy($chandni)->callAction(TestAction::make('delete')->table($account));
+
+        expect(EmployeeStatutoryId::query()->count())->toBe(0)
+            ->and(StatutoryIdReveal::query()->count())->toBe(1)
+            ->and(fn () => StatutoryIdReveal::query()->delete())->toThrow(QueryException::class, 'keeps who looked');
+    });
+});
+
+it('records a look and keeps "Who has looked" from a reader without access when the pop-up is written straight into the page', function () {
+    TenantContext::run($this->meridian, function () {
+        $priya = whoIsOnMeridiansPayroll('priya');
+        $chandni = whoIsOnMeridiansPayroll('chandni');
+
+        $account = EmployeeStatutoryId::create([
+            'user_id' => $priya->getKey(),
+            'type' => 'bank_account',
+            'country' => 'IN',
+            'value' => '50100234567890',
+        ]);
+
+        // The browser can write which pop-up is open without asking the server to open it,
+        // which skips everything Filament does on opening (the security review of 8 December).
+        $openedByWriting = fn (User $reader, string $action) => Livewire::actingAs($reader)
+            ->test(StatutoryNumbersRelationManager::class, [
+                'ownerRecord' => $priya,
+                'pageClass' => EditUser::class,
+            ])
+            ->set('mountedActions', [[
+                'name' => $action,
+                'arguments' => [],
+                'context' => ['table' => true, 'recordKey' => $account->getKey()],
+            ]])
+            // An open pop-up comes back as its own piece of the response, beside the page.
+            ->effects['partials'] ?? [];
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-08 14:05', $chandni->timezone ?? 'Asia/Kolkata'));
+
+        // Chandni may read it, so the number is drawn, and drawing it is a look.
+        expect(implode($openedByWriting($chandni, 'showTheWholeNumber')))->toContain('50100234567890')
+            ->and(StatutoryIdReveal::query()->where('looked_by', $chandni->getKey())->count())->toBe(1);
+
+        // Rakesh may not read it, so he is not told who has looked at it either.
+        expect(implode($openedByWriting(whoIsOnMeridiansPayroll('rakesh'), 'whoHasLooked')))
+            ->toContain('Who has looked')
+            ->not->toContain('Chandni Verma, 8 December 2026 at 2:05 pm');
+    });
+});
+
+it('holds a number typed on the tab to the rule the candidate\'s link uses, and keeps a PAN and an IFSC in capitals', function () {
+    TenantContext::run($this->meridian, function () {
+        $priya = whoIsOnMeridiansPayroll('priya');
+
+        $add = fn (string $type, string $value) => Livewire::actingAs(whoIsOnMeridiansPayroll('chandni'))
+            ->test(StatutoryNumbersRelationManager::class, [
+                'ownerRecord' => $priya,
+                'pageClass' => EditUser::class,
+            ])
+            ->callAction(TestAction::make('create')->table(), data: ['type' => $type, 'country' => 'IN', 'value' => $value]);
+
+        $add('pan', 'ABCPN12345')->assertHasActionErrors(['value' => 'A PAN is five letters, four digits and a letter, like ABCDE1234F.']);
+        $add('ifsc', 'HDFC1001234')->assertHasActionErrors(['value' => 'An IFSC is eleven letters and digits, the fifth a zero, like HDFC0001234.']);
+        $add('universal_account_number', '1001234567')->assertHasActionErrors(['value' => 'A UAN is twelve digits.']);
+
+        expect($priya->statutoryIds()->count())->toBe(0);
+
+        $add('pan', ' abcpn1234f ')->assertHasNoActionErrors();
+        $add('ifsc', 'hdfc0001234')->assertHasNoActionErrors();
+
+        expect($priya->statutoryIds()->orderBy('type')->get()->mapWithKeys(fn ($number) => [$number->type => $number->value])->all())
+            ->toBe(['ifsc' => 'HDFC0001234', 'pan' => 'ABCPN1234F']);
     });
 });
 

@@ -7,6 +7,7 @@ use App\Filament\Pages\Concerns\DrawsAStepsForm;
 use App\Filament\Resources\Cases\CaseResource;
 use App\Models\CaseEvent;
 use App\Models\CaseStep;
+use App\Models\EmployeeStatutoryId;
 use App\Models\FormField;
 use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
@@ -181,7 +182,7 @@ class MyQueue extends Page implements HasTable
                 continue;
             }
 
-            $this->answers[$waiting->case->getKey()][$waiting->step->sequence] = $this->withoutDocuments($waiting->step, $given);
+            $this->answers[$waiting->case->getKey()][$waiting->step->sequence] = $this->toFillBack($waiting->step, $given);
         }
 
         // A new employee's code, filled in from the company's pattern for HR to keep or change
@@ -195,17 +196,20 @@ class MyQueue extends Page implements HasTable
     }
 
     /**
-     * What a step carries, without its documents, for the reason {@see self::mount()} gives.
+     * What a step carries that goes back in its boxes: not its documents, for the reason
+     * {@see self::mount()} gives, and not a tax or bank number, which is kept encrypted and
+     * shown on no onboarding screen (module 10 step 5). Put back, the encrypted text would sit
+     * in the page and be filed again as the number. Its box reads empty and is typed again.
      *
      * @param  array<string, mixed>  $given
      * @return array<string, mixed>
      */
-    private function withoutDocuments(ProcessStep $step, array $given): array
+    private function toFillBack(ProcessStep $step, array $given): array
     {
-        return array_diff_key($given, array_flip((new StepForm)->fields($step)
-            ->where('type', FormField::File)
-            ->pluck('key')
-            ->all()));
+        return array_diff_key($given, array_flip([
+            ...(new StepForm)->fields($step)->where('type', FormField::File)->pluck('key')->all(),
+            ...EmployeeStatutoryId::Types,
+        ]));
     }
 
     /**
@@ -726,7 +730,7 @@ class MyQueue extends Page implements HasTable
             // boxes. Cleared like the rest, they read blank until a reload, though the figure
             // was saved (the walk of 22 November 2026).
             if ($outcome === 'held' && $waiting !== null) {
-                $this->answers[$caseId][$sequence] = $this->withoutDocuments($waiting->step, (array) CaseStep::query()
+                $this->answers[$caseId][$sequence] = $this->toFillBack($waiting->step, (array) CaseStep::query()
                     ->where('case_id', $caseId)
                     ->where('sequence', $sequence)
                     ->whereNull('superseded_at')
