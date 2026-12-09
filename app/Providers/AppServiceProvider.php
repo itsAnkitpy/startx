@@ -107,6 +107,9 @@ class AppServiceProvider extends ServiceProvider
      *
      * Set rather than published: this is the one value we change out of Livewire's whole
      * configuration, and a copy of the rest of that file would drift from the package.
+     *
+     * Plus a CSV or plain text, for the file of candidates an onboarding is started from
+     * (module 10 step 7). A step's document question still refuses one when it is answered.
      */
     private function holdUploadsToWhatAClearanceDocumentMayBe(): void
     {
@@ -114,7 +117,7 @@ class AppServiceProvider extends ServiceProvider
             'required',
             'file',
             'max:'.StepForm::DocumentKilobytes,
-            'mimes:'.implode(',', StepForm::DocumentTypes),
+            'mimes:'.implode(',', [...StepForm::DocumentTypes, 'csv', 'txt']),
         ]]);
     }
 

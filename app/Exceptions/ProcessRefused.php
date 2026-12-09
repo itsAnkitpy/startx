@@ -887,6 +887,37 @@ class ProcessRefused extends RuntimeException
         return new self("An onboarding needs the candidate's personal email and phone, so their links can reach them.");
     }
 
+    /** A second onboarding for a candidate whose first is still open (module 10 step 7, P27). */
+    public static function alreadyBeingOnboarded(string $email, int $requestNumber): self
+    {
+        return new self("{$email} is already being onboarded, from hiring request #{$requestNumber}.");
+    }
+
+    /** A file of candidates whose good lines would pass the request's positions (module 10 step 7, P2). */
+    public static function moreInTheFileThanPositions(int $ready, int $room): self
+    {
+        return new self($ready.' '.($ready === 1 ? 'candidate' : 'candidates').' in the file could be started, and this hiring request has '
+            .$room.' '.($room === 1 ? 'position' : 'positions').' left, so none were started.');
+    }
+
+    /** A file of more candidates than one press starts and emails (module 10 step 7). */
+    public static function moreInTheFileThanOnePressStarts(int $lines, int $most): self
+    {
+        return new self('The file has '.number_format($lines)." candidates, and one file starts at most {$most}. Split it into smaller files.");
+    }
+
+    /** An onboarding whose first step always asks what a cell of text cannot answer (module 10 step 7). */
+    public static function askedWhatAFileCannotAnswer(string $questions): self
+    {
+        return new self("The onboarding's first step asks for {$questions}, which a file cannot carry, so start these candidates one at a time.");
+    }
+
+    /** A file of candidates that cannot be read as one (module 10 step 7). */
+    public static function notASheetOfCandidates(string $why): self
+    {
+        return new self($why.' Download the example file for the columns.');
+    }
+
     /**
      * The step creating a new employee before their joining date on the company's own
      * calendar (module 10 step 4), as an exit's letters wait for the last working day.

@@ -123,6 +123,8 @@ final class Onboarding
                 throw ProcessRefused::notAnOnboardingYouMayStart();
             }
 
+            $this->refuseIfAlreadyBeingOnboarded($answers);
+
             $positions = $this->positions($request);
             $started = $this->startedFrom($request);
 
@@ -150,5 +152,37 @@ final class Onboarding
 
             return $case;
         });
+    }
+
+    /**
+     * One candidate, one open onboarding (module 10 step 7, P27): refused when the personal
+     * email, case ignored, is on an onboarding at this company still open and not cancelled.
+     * A turned-down one is closed. A finished one made the person, whom
+     * {@see NewEmployee::refuseIfTheyAreKnown()} refuses.
+     *
+     * Matched on any of the case's answers, so the address the candidate corrected away from
+     * still finds them. Mostly for the file: HR fixes its bad lines and uploads all of it again.
+     *
+     * @param  array<string, mixed>  $answers  what was typed on the onboarding's first step
+     */
+    public function refuseIfAlreadyBeingOnboarded(array $answers): void
+    {
+        $email = mb_strtolower(trim((string) ($answers[ProcessCase::PersonalEmail] ?? '')));
+
+        if ($email === '') {
+            return;
+        }
+
+        $open = ProcessCase::query()
+            ->whereNotNull('hiring_request_id')
+            ->whereNull('closed_at')
+            ->whereNull('cancelled_at')
+            ->whereHas('liveSteps', fn (Builder $step) => $step->whereRaw("lower(payload->>'".ProcessCase::PersonalEmail."') = ?", [$email]))
+            ->with('hiringRequest')
+            ->first();
+
+        if ($open !== null) {
+            throw ProcessRefused::alreadyBeingOnboarded($email, (int) $open->hiringRequest->number);
+        }
     }
 }
