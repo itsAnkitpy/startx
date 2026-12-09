@@ -31,7 +31,7 @@ use Throwable;
  * numbers are the candidate's own latest answers (P15); the department, designation and
  * employment type the hiring request's; the office, manager and joining date the onboarding's.
  * HR types only the work email, and the code, which comes filled in from the company's
- * pattern (P16).
+ * pattern (P16). The equipment the get-ready steps set aside becomes theirs (module 10 step 6).
  */
 final class NewEmployee
 {
@@ -215,6 +215,11 @@ final class NewEmployee
             'subject_employment_record_id' => $record->getKey(),
         ])->save();
         $case->setRelation('subject', $person)->setRelation('subjectEmploymentRecord', $record);
+
+        // What the get-ready steps set aside becomes theirs on the joining day, with the receipt
+        // they answer "Received" (module 10 step 6). Once they are the case's subject, whom the
+        // receipt names and its link reaches.
+        (new Equipment)->assignTheSetAside($case, $person, (string) $text('joining_date'), $by);
 
         CaseEvent::create([
             'case_id' => $case->getKey(),

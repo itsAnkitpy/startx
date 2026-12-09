@@ -21,7 +21,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * then integrate with.
  */
 #[Fillable([
-    'user_id', 'asset_type', 'identifier', 'org_unit_id',
+    'user_id', 'item_id', 'asset_type', 'identifier', 'org_unit_id',
     'issued_at', 'issued_by', 'issue_condition_note',
     'returned_at', 'returned_to', 'return_condition_note',
 ])]
@@ -51,6 +51,15 @@ class EmployeeAsset extends Model
     public function orgUnit(): BelongsTo
     {
         return $this->belongsTo(OrgUnit::class);
+    }
+
+    /**
+     * The item on the team's list it was assigned from (module 10 step 6), whose type and tag
+     * this row copied. None for one recorded before the list, or whose item was since removed.
+     */
+    public function item(): BelongsTo
+    {
+        return $this->belongsTo(EquipmentItem::class, 'item_id');
     }
 
     public function issuedBy(): BelongsTo

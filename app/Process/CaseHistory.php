@@ -326,7 +326,7 @@ class CaseHistory
     {
         return $case->events
             ->whereIn('type', ['case_amended', 'case_cancelled', CaseEngine::SignInSwitchedOffEvent, NewEmployee::CreatedEvent])
-            ->map(function (CaseEvent $event): string {
+            ->map(function (CaseEvent $event) use ($case): string {
                 $said = (array) $event->payload;
 
                 // The onboarding's last step (module 10 step 4): where the password link went,
@@ -354,8 +354,9 @@ class CaseHistory
                     .$event->created_at->timezone(FilamentTimezone::get())->format('j F Y').'.';
                 $why = trim((string) ($said['reason'] ?? '')) === '' ? '' : ' Why: '.$said['reason'];
 
+                // An onboarding is cancelled, as its button says (P24); an exit is withdrawn.
                 if ($event->type === 'case_cancelled') {
-                    return 'Withdrawn'.$byAndWhen.$why;
+                    return ($case->template->key === Onboarding::Process ? 'Cancelled' : 'Withdrawn').$byAndWhen.$why;
                 }
 
                 $date = fn (?string $day): string => $day === null ? 'no date' : CarbonImmutable::parse($day)->format('j F Y');

@@ -104,6 +104,30 @@
             </div>
             @break
 
+        @case (\App\Models\FormField::Equipment)
+            {{-- The free items the role holding the step keeps, with those this onboarding
+                 already set aside (module 10 step 6). Only the queue has a step and a case;
+                 elsewhere nothing is offered. Whether each is still free is asked again when
+                 the step is answered. --}}
+            @php($items = $this->optionsFor($field, $step ?? null, $case ?? null))
+            @php($this->startAsAList($path))
+
+            <div style="display: grid; row-gap: 0.375rem;">
+                @forelse ($items as $value => $label)
+                    <label style="display: flex; align-items: center; column-gap: 0.5rem;">
+                        <x-filament::input.checkbox
+                            :valid="$valid"
+                            value="{{ $value }}"
+                            wire:model.live="{{ $path }}"
+                        />
+                        {{ $label }}
+                    </label>
+                @empty
+                    <p style="font-size: 0.875rem;">Nothing on your team's equipment list is free.</p>
+                @endforelse
+            </div>
+            @break
+
         @case (\App\Models\FormField::File)
             {{-- Filament's own file field draws itself in JavaScript this project does not
                  build, and a browser's own file box draws as bare text once Filament's

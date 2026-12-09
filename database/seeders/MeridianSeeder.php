@@ -6,6 +6,7 @@ use App\Authorization\StarterRoles;
 use App\Models\Delegation;
 use App\Models\Designation;
 use App\Models\EmploymentRecord;
+use App\Models\EquipmentItem;
 use App\Models\FormDefinition;
 use App\Models\FormField;
 use App\Models\IssuedDocument;
@@ -297,8 +298,8 @@ class MeridianSeeder extends Seeder
         $director = Role::factory()->keyed('director', 'Director')->create();
 
         // Who gets ready for somebody joining, on the onboarding, as the two roles above carry
-        // no actions. Chandni holds both over the whole company until the equipment step gives
-        // the departments people of their own.
+        // no actions, and who keeps each team's equipment (module 10 step 6). Chandni holds both
+        // over the whole company.
         $itHead = Role::factory()->keyed('it_head', 'IT head')->create();
         $adminHead = Role::factory()->keyed('admin_head', 'Admin head')->create();
 
@@ -321,6 +322,12 @@ class MeridianSeeder extends Seeder
         $grant($director, $people['chandni'], null);
         $grant($itHead, $people['chandni'], null);
         $grant($adminHead, $people['chandni'], null);
+
+        // A little of each team's equipment, so the get-ready steps have something to tick.
+        // The laptops are left for the walk to add.
+        EquipmentItem::create(['role_id' => $itHead->getKey(), 'asset_type' => 'Phone', 'tag' => 'PH-201']);
+        EquipmentItem::create(['role_id' => $adminHead->getKey(), 'asset_type' => 'ID card', 'tag' => 'ID-101']);
+        EquipmentItem::create(['role_id' => $adminHead->getKey(), 'asset_type' => 'ID card', 'tag' => 'ID-102']);
     }
 
     /**
@@ -784,8 +791,8 @@ class MeridianSeeder extends Seeder
      * the manager, HR issues the offer, and the candidate accepts it or declines it through a
      * link, a decline coming back to HR for a revised offer. HR issues the appointment letter,
      * which the candidate marks received through the documents link; IT and Admin get ready
-     * side by side; and from the joining date HR creates the account, which closes it. IT and
-     * Admin are plain forms until module 10's equipment step gives them the stock list.
+     * side by side, ticking the free equipment their role keeps; and from the joining date HR
+     * creates the account, which assigns that equipment and closes it.
      *
      * The first step is answered as the onboarding opens, by whoever started it, whose right
      * to is asked of the request before anything opens. The office picked there is the
@@ -930,12 +937,18 @@ class MeridianSeeder extends Seeder
         return $form;
     }
 
-    /** What a department has ready for somebody joining, as a note, until the stock list arrives. */
+    /**
+     * What a department has ready for somebody joining: the free equipment its role keeps, as
+     * ticks set aside for them (module 10 step 6), and a note.
+     */
     private function readyForm(string $key, string $label): FormDefinition
     {
         $form = FormDefinition::factory()->named($key, $label)->create();
 
         FormField::factory()->on($form)->at(1)
+            ->asking('equipment', 'Equipment for them', FormField::Equipment)->create();
+
+        FormField::factory()->on($form)->at(2)
             ->asking('notes', 'What is ready for them', FormField::Textarea)->limitedBy(['max_length' => 2000])->create();
 
         $form->publish();

@@ -61,10 +61,16 @@ class FormField extends Model
     /** One of the company's own offices: where a candidate will work (module 10 step 3). */
     public const OfficePicker = 'office_picker';
 
+    /**
+     * The free equipment the role holding the step keeps, as ticks (module 10 step 6, P17).
+     * The answer is the ticked items, and each is set aside for the onboarding.
+     */
+    public const Equipment = 'equipment';
+
     public const Types = [
         self::Text, self::Textarea, self::Number, self::Money, self::Date, self::Select,
         self::Multiselect, self::Boolean, self::File, self::UserPicker,
-        self::OrgUnitPicker, self::DesignationPicker, self::OfficePicker,
+        self::OrgUnitPicker, self::DesignationPicker, self::OfficePicker, self::Equipment,
     ];
 
     /** The two types whose answer has to be one of a list the client wrote. */

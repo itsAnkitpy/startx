@@ -50,6 +50,12 @@ class IssuedDocument extends Model
      */
     public const AppointmentLetter = 'appointment_letter';
 
+    /**
+     * What a new employee was assigned when their account was created (module 10 step 6, P14):
+     * our own page, as the settlement statement is, answered "Received" through the documents link.
+     */
+    public const EquipmentReceipt = 'equipment_receipt';
+
     /** Each answer the recipient may give, as their button reads and as the answer reads after. */
     public const Answers = [
         'received' => ['Received', 'Received'],
@@ -67,7 +73,8 @@ class IssuedDocument extends Model
      * so it opens only for whoever started the onboarding or may see the money over its
      * department, and is answered on its own step, so the documents link offers no answer to it.
      * The appointment letter carries the same pay, so it opens by the offer's rule (Ankit,
-     * 7 December 2026), and is only received.
+     * 7 December 2026), and is only received. The Equipment receipt carries no pay, so it opens
+     * as a letter does, and is only received.
      */
     private const Kinds = [
         self::RelievingLetter => ['Relieving letter', 'view', ['received']],
@@ -76,6 +83,7 @@ class IssuedDocument extends Model
         self::TaxCertificate => ['Yearly salary tax certificate', 'viewTaxCertificate', ['received']],
         self::OfferLetter => ['Offer letter', 'viewOffer', []],
         self::AppointmentLetter => ['Appointment letter', 'viewOffer', ['received']],
+        self::EquipmentReceipt => ['Equipment receipt', 'view', ['received']],
     ];
 
     /**

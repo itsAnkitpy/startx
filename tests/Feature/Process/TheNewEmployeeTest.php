@@ -5,6 +5,7 @@ use App\Filament\Auth\RequestPasswordReset;
 use App\Filament\Auth\ResetPassword;
 use App\Filament\Pages\MyQueue;
 use App\Filament\Resources\Cases\Pages\ViewCase;
+use App\Models\DocumentLink;
 use App\Models\EmploymentRecord;
 use App\Models\FormDefinition;
 use App\Models\FormField;
@@ -14,6 +15,7 @@ use App\Models\ProcessTemplate;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Notifications\PasswordLink;
+use App\Process\CaseEngine;
 use App\Process\CaseHistory;
 use App\Process\NewEmployee;
 use App\Process\Onboarding;
@@ -112,6 +114,30 @@ it('issues her appointment letter after she accepts, for her to mark received th
             ->and($event->payload['answered_by']['name'])->toBe('Asha Verma')
             ->and(implode("\n", mailsTo('priya@meridian.test')))->toContain('Appointment letter: received on')
             ->not->toContain('Offer letter:');
+    });
+});
+
+it('closes her documents link, and sends no fresh one, once her onboarding is cancelled', function () {
+    [$token, $letter, $links] = TenantContext::run($this->meridian, function () {
+        ashaIsAppointed(now()->addDays(10)->format('Y-m-d'));
+        $token = theDocumentsTokenSentTo('asha@personal.example');
+
+        (new CaseEngine)->cancel(ashasOnboarding(), whoMayHire('priya'), 'She took another offer.');
+
+        Livewire::actingAs(whoMayHire('priya'))->test(ViewCase::class, ['record' => ashasOnboarding()->getKey()])
+            ->assertActionHidden('sendAFreshLink');
+
+        return [$token, IssuedDocument::query()->where('kind', IssuedDocument::AppointmentLetter)->sole(), DocumentLink::query()->count()];
+    });
+
+    $this->get(onMeridiansSite('documents/'.$token))->assertForbidden()->assertDontSee('Appointment letter');
+    $this->get(onMeridiansSite('documents/'.$token.'/'.$letter->getKey()))->assertForbidden();
+    $this->post(onMeridiansSite('documents/'.$token.'/'.$letter->getKey()), ['answer' => 'received'])->assertForbidden();
+    $this->post(onMeridiansSite('documents/'.$token.'/again'))->assertForbidden();
+
+    TenantContext::run($this->meridian, function () use ($links) {
+        expect(IssuedDocument::query()->where('kind', IssuedDocument::AppointmentLetter)->sole()->answer)->toBeNull()
+            ->and(DocumentLink::query()->count())->toBe($links);
     });
 });
 

@@ -202,6 +202,12 @@ class StepForm
                 $rules[$field->key.'.*'] = [Rule::in($field->choices())];
             }
 
+            // Whether each ticked item is free is asked under its lock when the step is
+            // answered (module 10 step 6), not here, where it could change a moment later.
+            if ($field->type === FormField::Equipment) {
+                $rules[$field->key.'.*'] = ['integer'];
+            }
+
             // A question under one of the names the person's tax and bank numbers are kept
             // under is held to the record's own rule (module 10 step 5). An attached document
             // is not a number and is left to the rules above.
@@ -230,11 +236,15 @@ class StepForm
      * drawing the list to choose from, and the panel above an approver's form turning
      * the number that was chosen back into words.
      *
+     * The equipment question's ticks are the free items the role holding the step keeps,
+     * with those the case already set aside (module 10 step 6), so it needs both.
+     *
      * @return array<int, string>
      */
-    public function optionsFor(FormField $field): array
+    public function optionsFor(FormField $field, ?ProcessStep $step = null, ?ProcessCase $case = null): array
     {
         return match ($field->type) {
+            FormField::Equipment => $step === null ? [] : (new Equipment)->tickable($step, $case),
             FormField::UserPicker => User::everybodyHere(),
             FormField::OrgUnitPicker => OrgUnit::query()->orderBy('name')->pluck('name', 'id')->all(),
             FormField::DesignationPicker => Designation::query()->where('active', true)
@@ -653,7 +663,7 @@ class StepForm
             // week — and these are read off a closed case years later.
             FormField::Date => ['date_format:Y-m-d'],
             FormField::Select => ['string', Rule::in($field->choices())],
-            FormField::Multiselect => ['array'],
+            FormField::Multiselect, FormField::Equipment => ['array'],
             FormField::Boolean => ['boolean'],
             FormField::UserPicker => ['integer', Rule::exists('users', 'id')],
             FormField::OrgUnitPicker => ['integer', Rule::exists('org_units', 'id')],

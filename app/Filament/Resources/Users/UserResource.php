@@ -7,6 +7,7 @@ use App\Authorization\PermissionResolver;
 use App\Filament\Resources\Users\Pages\CreateUser;
 use App\Filament\Resources\Users\Pages\EditUser;
 use App\Filament\Resources\Users\Pages\ListUsers;
+use App\Filament\Resources\Users\RelationManagers\EquipmentRelationManager;
 use App\Filament\Resources\Users\RelationManagers\JobHistoryRelationManager;
 use App\Filament\Resources\Users\RelationManagers\StatutoryNumbersRelationManager;
 use App\Filament\Resources\Users\Schemas\UserForm;
@@ -69,6 +70,7 @@ class UserResource extends Resource
         return [
             JobHistoryRelationManager::class,
             StatutoryNumbersRelationManager::class,
+            EquipmentRelationManager::class,
         ];
     }
 

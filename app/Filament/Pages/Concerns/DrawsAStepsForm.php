@@ -3,6 +3,7 @@
 namespace App\Filament\Pages\Concerns;
 
 use App\Models\FormField;
+use App\Models\ProcessCase;
 use App\Models\ProcessStep;
 use App\Process\StepForm;
 use Illuminate\Http\UploadedFile;
@@ -43,9 +44,24 @@ trait DrawsAStepsForm
      *
      * @return array<int, string>
      */
-    protected function optionsFor(FormField $field): array
+    protected function optionsFor(FormField $field, ?ProcessStep $step = null, ?ProcessCase $case = null): array
     {
-        return (new StepForm)->optionsFor($field);
+        return (new StepForm)->optionsFor($field, $step, $case);
+    }
+
+    /**
+     * Makes a question of ticks start as an empty list where it has no answer yet.
+     *
+     * Livewire collects ticks into a list only when the answer already is one. Bound to
+     * nothing, every tick box of the question is one yes or no, so ticking one ticks them
+     * all and the step is refused for not sending a list. A card on the queue that has
+     * never been answered has nothing under its path, so it is set here, as it is drawn.
+     */
+    protected function startAsAList(string $path): void
+    {
+        if (! is_array(data_get($this, $path))) {
+            data_set($this, $path, []);
+        }
     }
 
     /**

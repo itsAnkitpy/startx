@@ -61,6 +61,7 @@ class ViewCase extends ViewRecord
             $this->issueADocument(),
             $this->changeLastWorkingDay(),
             $this->withdraw(),
+            $this->cancelOnboarding(),
             $this->overrideAHold(),
             $this->handOverTheirWork(),
         ];
@@ -326,6 +327,61 @@ class ViewCase extends ViewRecord
     }
 
     /**
+     * Cancel an onboarding that will not go ahead, such as when the candidate took another
+     * offer (module 10 step 6, P24), for whoever may start one from its hiring request.
+     *
+     * It stays on record and can never be finished; its position and anything set aside for
+     * the candidate are free again. Everybody working on it is emailed, and the candidate is
+     * not: HR tells them. The engine asks who may again on the press.
+     */
+    private function cancelOnboarding(): Action
+    {
+        return Action::make('cancelOnboarding')
+            ->label('Cancel onboarding')
+            ->icon('heroicon-o-x-circle')
+            ->color('gray')
+            ->visible(fn (): bool => $this->theCase()->state === ProcessCase::Open
+                && (new Onboarding)->mayCancel(auth()->user(), $this->theCase()))
+            ->modalHeading(fn (): string => 'Cancel '.$this->theCase()->personName().'\'s onboarding')
+            ->modalDescription('It stays on record and cannot be started again; its place on the hiring request and anything set aside for them are free again. Everybody working on it is emailed. The candidate is not, so tell them yourself.')
+            ->modalSubmitActionLabel('Yes, cancel it')
+            ->modalCancelActionLabel('No, keep it')
+            ->schema([
+                Textarea::make('reason')
+                    ->label('Why it is being cancelled')
+                    ->required()
+                    ->maxLength(255)
+                    ->rows(2)
+                    ->validationMessages([
+                        'required' => 'Say why it is being cancelled.',
+                    ]),
+            ])
+            ->action(function (array $data, Action $action): void {
+                try {
+                    (new CaseEngine)->cancel($this->theCase(), auth()->user(), (string) $data['reason']);
+                } catch (ProcessRefused $refused) {
+                    Notification::make()
+                        ->danger()
+                        ->title('This onboarding was not cancelled')
+                        ->body($refused->getMessage())
+                        ->send();
+
+                    $action->halt();
+
+                    return;
+                }
+
+                $this->theCase()->refresh();
+
+                Notification::make()
+                    ->success()
+                    ->title('Onboarding cancelled')
+                    ->body('Everybody working on it has been emailed.')
+                    ->send();
+            });
+    }
+
+    /**
      * Whether this person may change this case from here: an exit still running, in the
      * part of the company they look after, and not their own.
      */
@@ -576,8 +632,10 @@ class ViewCase extends ViewRecord
         $case = $this->theCase();
         $reader = auth()->user();
 
-        return $case->issuedDocuments->contains(fn (IssuedDocument $document): bool => $document->waitsOnTheirLink()
-            && ($reader?->can($document->openedBy(), $case) ?? false));
+        // Never on a cancelled onboarding, whose link no longer opens (P24).
+        return $case->cancelled_at === null
+            && $case->issuedDocuments->contains(fn (IssuedDocument $document): bool => $document->waitsOnTheirLink()
+                && ($reader?->can($document->openedBy(), $case) ?? false));
     }
 
     /**

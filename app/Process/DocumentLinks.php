@@ -74,7 +74,13 @@ final class DocumentLinks
         return DB::transaction(function () use ($case, $by, $naming): string {
             // The exit's own row first, as every write on it takes, so two presses in the same
             // second cannot both leave a live link.
-            ProcessCase::query()->whereKey($case->getKey())->lockForUpdate()->first();
+            $locked = ProcessCase::query()->whereKey($case->getKey())->lockForUpdate()->first();
+
+            // A cancelled onboarding has nothing left to answer (P24). The same sentence as a
+            // dead link, so the page never tells the candidate before HR does.
+            if ($locked?->cancelled_at !== null) {
+                throw ProcessRefused::thatDocumentsLinkNoLongerOpens();
+            }
 
             $reach = $case->whereToReachThem()
                 ?? throw ProcessRefused::thereIsNowhereToSendTheirDocuments($case->personName() ?? 'the person this case is about');
@@ -294,13 +300,15 @@ final class DocumentLinks
      * Whether this link still works, in one place for its page, its files and its answers.
      *
      * The opens count only stops the page opening again. A document opened or answered from a
-     * page already open costs nothing, so the fifth open can still be answered from.
+     * page already open costs nothing, so the fifth open can still be answered from. A
+     * cancelled onboarding's link is dead too (module 10 step 6, P24).
      */
     public function refuseUnlessItStillWorks(DocumentLink $link, bool $toOpenThePage = false): void
     {
         $dead = $link->superseded_at !== null
             || $link->expires_at->isPast()
-            || ($toOpenThePage && $link->opens >= StepLink::Opens);
+            || ($toOpenThePage && $link->opens >= StepLink::Opens)
+            || $link->case->cancelled_at !== null;
 
         if ($dead) {
             throw ProcessRefused::thatDocumentsLinkNoLongerOpens();

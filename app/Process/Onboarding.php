@@ -71,6 +71,17 @@ final class Onboarding
         return $unit !== null && app(PermissionResolver::class)->allows($person, Permission::CreatePerson, $unit);
     }
 
+    /**
+     * Whether this person may cancel this onboarding: whoever may start one from the request
+     * it came from (module 10 step 6, P24, Ankit, 9 December 2026).
+     */
+    public function mayCancel(User $person, ProcessCase $onboarding): bool
+    {
+        return $onboarding->template->key === self::Process
+            && $onboarding->hiringRequest !== null
+            && $this->mayStart($person, $onboarding->hiringRequest);
+    }
+
     /** How many positions the request is for. */
     public function positions(ProcessCase $request): int
     {

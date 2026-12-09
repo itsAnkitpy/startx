@@ -66,6 +66,7 @@ final readonly class PublishCheck
         FormField::Textarea => 'words',
         FormField::Boolean => 'a yes or a no',
         FormField::Multiselect => 'a list of choices',
+        FormField::Equipment => 'a list of equipment',
     ];
 
     public function __construct(private ProcessTemplate $template) {}
@@ -182,6 +183,7 @@ final readonly class PublishCheck
             $this->problemsWithWhatItAnswers($step),
             $this->problemsWithWhereItSendsBack($step),
             $this->problemsWithThePersonItCreates($step),
+            $this->problemsWithTheEquipmentItAsks($step),
         );
 
         foreach ($step->open_conditions ?? [] as $set) {
@@ -286,6 +288,36 @@ final readonly class PublishCheck
                 ? $at.'so it asks "'.NewEmployee::WorkEmail.'", the address they will sign in with.' : null,
             $this->template->steps->contains(fn (ProcessStep $other): bool => $other->isNot($step) && $other->group_no >= $step->group_no)
                 ? $at.'so it runs last and on its own.' : null,
+        ]));
+    }
+
+    /**
+     * A step asking for equipment (module 10 step 6) built so that its ticks would never work:
+     * on anything but an onboarding, whose account creation is what assigns them; on a step no
+     * role holds, which has no team's equipment to offer; or beside an earlier step held by the
+     * same role, where answering one frees what the other set aside.
+     *
+     * @return list<string>
+     */
+    private function problemsWithTheEquipmentItAsks(ProcessStep $step): array
+    {
+        $asksForEquipment = fn (ProcessStep $one): bool => ($one->form?->fields ?? collect())->contains('type', FormField::Equipment);
+
+        if (! $asksForEquipment($step)) {
+            return [];
+        }
+
+        $at = $this->at($step).' asks for equipment, ';
+        $role = $step->assignee_rule['role'] ?? null;
+        $sameRole = is_string($role) ? $this->template->steps->first(fn (ProcessStep $earlier): bool => $earlier->sequence < $step->sequence
+            && ($earlier->assignee_rule['role'] ?? null) === $role
+            && $asksForEquipment($earlier)) : null;
+
+        return array_values(array_filter([
+            $this->template->subject_kind !== 'candidate' ? $at.'which only an onboarding can do.' : null,
+            ! is_string($role) ? $at.'so a role holds it: the step offers the free equipment that role keeps.' : null,
+            $sameRole !== null ? $at.'as '.$this->at($sameRole)." does, and both are held by the role \"{$role}\". "
+                .'Ask for it on one of them: answering one would free what the other set aside.' : null,
         ]));
     }
 

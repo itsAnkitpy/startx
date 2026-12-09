@@ -862,6 +862,12 @@ class ProcessRefused extends RuntimeException
         return new self('Only an approved hiring request starts an onboarding, by whoever raised it or may add people to its department.');
     }
 
+    /** Cancelling an onboarding as somebody who could not have started it (module 10 step 6, P24). */
+    public static function notAnOnboardingYouMayCancel(): self
+    {
+        return new self('Only whoever raised its hiring request or may add people to its department can cancel this onboarding.');
+    }
+
     /** A start past the request's positions, counting the onboardings started against it and not cancelled (P2). */
     public static function everyPositionIsStarted(int $positions, int $started): self
     {
@@ -926,5 +932,47 @@ class ProcessRefused extends RuntimeException
     public static function thatEmployeeCodeIsTaken(string $code, string $name): self
     {
         return new self("{$code} is already {$name}'s employee code.");
+    }
+
+    /** Something ticked on a get-ready step that another onboarding or person took first (P19). */
+    public static function thatEquipmentIsNoLongerFree(string $step): self
+    {
+        return new self("Something ticked on [{$step}] is no longer free, so nothing was recorded. Reload the page to see what is.");
+    }
+
+    /** An item somebody else has, or another onboarding set aside, picked to assign (P19). */
+    public static function thatEquipmentIsNotFree(string $item): self
+    {
+        return new self("{$item} is not free: somebody has it, or an onboarding has set it aside.");
+    }
+
+    /** Equipment kept by a role the person does not hold, or not in the company at all (P17). */
+    public static function notEquipmentYouKeep(): self
+    {
+        return new self('That equipment is looked after by a role you do not hold.');
+    }
+
+    /** Equipment assigned on a day still to come, which an exit would already read as held. */
+    public static function assignedOnADayToCome(): self
+    {
+        return new self('Equipment is assigned on a day already come. Pick today or an earlier day.');
+    }
+
+    /** "Mark returned" pressed by the person who has it, which their exit would read as returned. */
+    public static function notYoursToMarkReturned(string $item): self
+    {
+        return new self("{$item} is yours, so somebody else who looks after it marks it returned.");
+    }
+
+    /** "Mark returned" pressed on equipment already returned. */
+    public static function alreadyReturned(string $item): self
+    {
+        return new self("{$item} is already marked returned.");
+    }
+
+    /** Removing an item from the list while somebody has it or an onboarding set it aside (P21). */
+    public static function onlyFreeEquipmentIsRemoved(string $item): self
+    {
+        return new self("{$item} is not free, so it stays on the list. Mark it returned first, or untick it on the onboarding.");
     }
 }

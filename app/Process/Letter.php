@@ -4,6 +4,7 @@ namespace App\Process;
 
 use App\Exceptions\ProcessRefused;
 use App\Models\Designation;
+use App\Models\EmployeeAsset;
 use App\Models\IssuedDocument;
 use App\Models\Office;
 use App\Models\ProcessCase;
@@ -319,6 +320,25 @@ final class Letter
             'owedTotal' => SettlementLine::inRupees(SettlementLine::total($rows, SettlementLine::Payable)),
             'net' => SettlementLine::netOfClaims($case),
             'gratuityDue' => $case->gratuity_due_at?->format('j F Y'),
+        ])->render(), $around);
+    }
+
+    /**
+     * The Equipment receipt as the page handed to the PDF engine (module 10 step 6, P14): our
+     * own page, as the statement is, listing each item's type and tag as the assignment copied
+     * them. Every value is escaped by the view.
+     *
+     * @param  iterable<EmployeeAsset>  $assigned
+     * @param  array{letterhead?: string|null, footer?: string|null, signature?: string|null, signed_by?: string, signed_as?: string}  $around
+     */
+    public function receiptPage(ProcessCase $case, iterable $assigned, array $around = []): string
+    {
+        return $this->onThePage(view('equipment-receipt', [
+            'tokens' => $this->tokensFor($case),
+            'items' => collect($assigned)->map(fn (EmployeeAsset $one): array => [
+                'type' => $one->asset_type,
+                'tag' => (string) $one->identifier,
+            ])->all(),
         ])->render(), $around);
     }
 

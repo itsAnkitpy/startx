@@ -581,6 +581,9 @@ final class CaseEngine
             // she sends it back to have it corrected.
             $attempt->payload = (new StepForm)->answeredAgain($step, (array) $attempt->payload, $payload, $outcome === 'approved');
 
+            // What the step ticks is set aside, under each item's lock (module 10 step 6).
+            (new Equipment)->setAside($case, $step, (array) $attempt->payload);
+
             // In the same write as the answer, under the case's lock, so the person exists only
             // if the step is answered, and a second press finds it answered. The code HR left
             // empty is the pattern's next, kept on the step as the one given.
@@ -789,6 +792,7 @@ final class CaseEngine
                 // been cleared.
                 (new StepForm)->onlyWhatThisStepAsks($step, $payload, $outcome === 'approved'),
             );
+            (new Equipment)->setAside($link->case, $step, (array) $attempt->payload);
             $attempt->save();
 
             $this->fileTheSettlement($link->case, $attempt, $step);
@@ -925,6 +929,7 @@ final class CaseEngine
             // demanded, because an unfinished clearance is exactly what is being recorded.
             if ($outcome === 'closed_disputed') {
                 $attempt->payload = (new StepForm)->answeredAgain($step, (array) $attempt->payload, $payload, false);
+                (new Equipment)->setAside($case, $step, (array) $attempt->payload);
             }
 
             // Read now, for the message below: whoever held it is still on the row.
@@ -1122,17 +1127,26 @@ final class CaseEngine
      * themselves. Pocket HRMS and Keka draw the line in the same place: before the manager
      * answers.
      *
+     * **An onboarding is cancelled by whoever may start one from its hiring request** (module
+     * 10 step 6, P24), and never by the exit rule, which an onboarding about nobody yet would
+     * read as the whole company.
+     *
      * **Refused once the last working day has passed**, on the company's own calendar. By
      * then the person has left, and bringing them back is a rehire.
      *
      * Everybody who was holding an open step, the leaver and whoever raised it are told it
-     * has stopped — see {@see self::tellEverybodyOnIt()}.
+     * has stopped — see {@see self::tellEverybodyOnIt()}. A candidate is nobody's account,
+     * so is not: HR tells them (P24).
      */
     public function cancel(ProcessCase $case, User $by, string $reason): void
     {
         $theirOwn = $case->subject_user_id !== null && (int) $case->subject_user_id === (int) $by->getKey();
 
-        if (! $theirOwn && $by->cannot('changeExit', $case)) {
+        if ($case->template->key === Onboarding::Process) {
+            if (! (new Onboarding)->mayCancel($by, $case)) {
+                throw ProcessRefused::notAnOnboardingYouMayCancel();
+            }
+        } elseif (! $theirOwn && $by->cannot('changeExit', $case)) {
             throw ProcessRefused::thatExitIsNotYoursToChange();
         }
 

@@ -769,6 +769,23 @@ it('refuses a step opening on words compared as a figure', function () {
     });
 })->throws(ProcessRefused::class, 'answered with words rather than a figure');
 
+it('refuses a step opening on the equipment ticked compared as a figure', function () {
+    TenantContext::run($this->meridian, function () {
+        $onboarding = ProcessTemplate::factory()->named('onboarding', 'Onboarding')->create();
+
+        ProcessStep::factory()->of($onboarding)->at(1, 1)->named('IT gets ready')
+            ->collecting('equipment', FormField::Equipment)->create();
+
+        ProcessStep::factory()->of($onboarding)->at(2, 2)->named('Director sign-off')->create([
+            'open_conditions' => [[[
+                'source' => 'payload', 'field' => 'equipment', 'operator' => '>', 'value' => 2,
+            ]]],
+        ]);
+
+        $onboarding->publish();
+    });
+})->throws(ProcessRefused::class, 'answered with a list of equipment rather than a figure');
+
 it('refuses a step opening on a document compared against anything', function () {
     TenantContext::run($this->meridian, function () {
         $exit = ProcessTemplate::factory()->named('exit', 'Exit')->create();

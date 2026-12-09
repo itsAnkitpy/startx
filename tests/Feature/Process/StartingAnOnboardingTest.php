@@ -130,6 +130,40 @@ it('refuses a start past the request positions, and counts no cancelled one', fu
     });
 });
 
+it('lets whoever may start one cancel it from its page, and tells those on it but not the candidate', function () {
+    TenantContext::run($this->meridian, function () {
+        // Rohit is made HR head over Pune, so he may add people there and not in Shimla.
+        Role::query()->where('key', 'hr_head')->sole()->assignments()->create([
+            'user_id' => whoMayHire('rohit')->getKey(),
+            'org_unit_id' => OrgUnit::query()->where('name', 'Pune branch')->sole()->getKey(),
+            'includes_descendants' => false,
+        ]);
+
+        $case = (new Onboarding)->start(theApprovedRequest(), whoMayHire('anjali'), aCandidate());
+        $toTheCandidate = count(mailsTo('asha@personal.example'));
+
+        foreach (['rohit', 'deepak'] as $neither) {
+            expect(fn () => (new CaseEngine)->cancel($case->fresh(), whoMayHire($neither), 'Not theirs to cancel'))
+                ->toThrow(ProcessRefused::class, 'Only whoever raised its hiring request or may add people to its department can cancel this onboarding.');
+        }
+
+        Livewire::actingAs(whoMayHire('priya'))->test(ViewCase::class, ['record' => $case->getKey()])
+            ->assertActionVisible('cancelOnboarding')
+            ->callAction('cancelOnboarding', ['reason' => 'The candidate took another offer.'])
+            ->assertNotified('Onboarding cancelled')
+            ->assertActionHidden('cancelOnboarding');
+
+        $case->refresh();
+
+        expect($case->state)->toBe(ProcessCase::Cancelled)
+            ->and(implode("\n", (new CaseHistory)->changesSinceItOpened($case)))
+            ->toContain('Cancelled by Priya Nair')->toContain('Why: The candidate took another offer.')
+            // Anjali started it, so she is told; HR tells the candidate (P24).
+            ->and(collect(mailsTo('anjali@meridian.test'))->contains(fn (string $mail): bool => str_contains($mail, 'Priya Nair has withdrawn')))->toBeTrue()
+            ->and(mailsTo('asha@personal.example'))->toHaveCount($toTheCandidate);
+    });
+});
+
 it('lets whoever raised the request or holds HR over its department start one, and nobody else', function () {
     TenantContext::run($this->meridian, function () {
         // Rohit is made HR head over Pune, so he may add people there and not in Shimla.
