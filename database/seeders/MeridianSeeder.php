@@ -976,10 +976,14 @@ class MeridianSeeder extends Seeder
         return $form;
     }
 
-    /** The two the candidate's links read, both required (P4). */
+    /**
+     * The two the candidate's links read (P4). The phone is required; the email may be left
+     * empty for a candidate with only a phone, whose links are filled in with them at HR's desk
+     * (module 10.2, D5).
+     */
     private function contactQuestions(FormDefinition $form, int $from): void
     {
-        FormField::factory()->on($form)->at($from)->required()
+        FormField::factory()->on($form)->at($from)
             ->asking('personal_email', 'Personal email')->limitedBy(['max_length' => 255])->create();
 
         FormField::factory()->on($form)->at($from + 1)->required()

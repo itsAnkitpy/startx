@@ -17,6 +17,7 @@ use App\Process\CaseHistory;
 use App\Process\DocumentLinks;
 use App\Process\Onboarding;
 use App\Process\StepForm;
+use App\Process\StepLink;
 use Carbon\CarbonImmutable;
 use Carbon\Exceptions\InvalidFormatException;
 use Filament\Actions\Action;
@@ -57,6 +58,7 @@ class ViewCase extends ViewRecord
         return [
             $this->startOnboarding(),
             $this->chase(),
+            $this->fillInWithThem(),
             $this->sendAFreshLink(),
             $this->issueADocument(),
             $this->changeLastWorkingDay(),
@@ -699,6 +701,78 @@ class ViewCase extends ViewRecord
                     ->body('They have been emailed just now.')
                     ->send();
             });
+    }
+
+    /**
+     * Open a phone-only candidate's own page to fill in with them at the desk (module 10.2,
+     * P4), for whoever {@see StepLink::mayFillIn()} allows: the step's link, made on the press and sent
+     * nowhere (D1). It opens from the notice, in a new tab, so this page stays where it is, and
+     * the case's history names who opened it. The link asks again who may, on the press.
+     *
+     * ponytail: the first such step waiting. A process with two of a candidate's own steps side
+     * by side offers the second once the first is answered.
+     */
+    private function fillInWithThem(): Action
+    {
+        return Action::make('fillInWithThem')
+            ->label('Fill in with them')
+            ->icon('heroicon-o-pencil-square')
+            ->visible(fn (): bool => $this->stepToFillInWithThem() !== null)
+            ->action(function (Action $action): void {
+                $case = $this->theCase();
+                $step = $this->stepToFillInWithThem();
+
+                try {
+                    $address = (new StepLink)->fillInWithThem($case, (int) $step?->step->sequence, auth()->user());
+                } catch (ProcessRefused $refused) {
+                    Notification::make()
+                        ->danger()
+                        ->title('Their page was not opened')
+                        ->body($refused->getMessage())
+                        ->send();
+
+                    $action->halt();
+
+                    return;
+                }
+
+                // The story below is read off the case's rows, loaded before this one existed.
+                $case->refresh();
+
+                Notification::make()
+                    ->success()
+                    ->persistent()
+                    ->title($case->personName().'\'s page is ready')
+                    ->body('Open it to go through "'.$step->step->name.'" with them. It works for the next '
+                        .StepLink::LastsHours.' hours, and the case\'s history names you as having opened it.')
+                    ->actions([
+                        Action::make('openTheirPage')
+                            ->label('Open their page')
+                            ->button()
+                            ->url($address, shouldOpenInNewTab: true),
+                    ])
+                    ->send();
+            });
+    }
+
+    /**
+     * The step waiting to be filled in with the candidate at this person's desk, if they may.
+     *
+     * Private, as the list below is: a public method on a page is one the browser may call.
+     */
+    private function stepToFillInWithThem(): ?AvailableStep
+    {
+        $case = $this->theCase();
+        $person = auth()->user();
+
+        if (! $person instanceof User || $case->state !== ProcessCase::Open) {
+            return null;
+        }
+
+        $links = new StepLink;
+
+        return (new AvailableSteps)->for($case)
+            ->first(fn (AvailableStep $waiting): bool => $links->mayFillIn($case, $waiting->step, $person));
     }
 
     /**

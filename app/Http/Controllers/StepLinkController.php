@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\ProcessRefused;
 use App\Filament\Pages\AnswerThroughALink;
+use App\Models\CaseStep;
 use App\Process\StepLink;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
@@ -38,7 +39,7 @@ class StepLinkController extends Controller
         try {
             $waiting = $links->stepItAnswers($link, toOpenThePage: true);
         } catch (ProcessRefused $refused) {
-            return $this->refused($refused->getMessage(), $token);
+            return $this->stopped($link, $refused->getMessage(), $token);
         }
 
         $links->opened($link);
@@ -67,7 +68,7 @@ class StepLinkController extends Controller
         try {
             $waiting = $links->stepItAnswers($link);
         } catch (ProcessRefused $refused) {
-            return $this->refused($refused->getMessage(), $token);
+            return $this->stopped($link, $refused->getMessage(), $token);
         }
 
         $kind = $waiting->step->answers();
@@ -115,6 +116,17 @@ class StepLinkController extends Controller
             'It has gone to the same address as the last one, and works for the next '
                 .StepLink::LastsHours.' hours.',
         );
+    }
+
+    /**
+     * A link that has stopped, offering a new one only where there is an address to send it to.
+     * Somebody with no email answers at HR's desk, so is told to ask HR (module 10.2, P4).
+     */
+    private function stopped(CaseStep $link, string $message, string $token): Response
+    {
+        return $link->case->whereToReachThem() === null
+            ? $this->refused(ProcessRefused::thatLinkNoLongerOpensAskHr($link->case->tenant->name)->getMessage())
+            : $this->refused($message, $token);
     }
 
     /** A refusal, with the offer of a new link where there is a link to re-issue. */

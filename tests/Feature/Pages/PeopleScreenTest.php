@@ -286,7 +286,7 @@ it('keeps the sign-in switch off the form for somebody who may not switch an acc
         Livewire::actingAs($keepsDetails)->test(EditUser::class, ['record' => $deepak->getKey()])
             ->fillForm(['work_email' => ''])
             ->call('save')
-            ->assertHasFormErrors(['work_email' => 'required']);
+            ->assertHasFormErrors(['work_email' => 'Leaving this empty stops them signing in, and you may not do that for this person.']);
 
         expect($deepak->fresh()->work_email)->toBe('deepak@meridian.test');
 

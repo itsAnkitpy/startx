@@ -614,6 +614,18 @@ class ProcessRefused extends RuntimeException
     }
 
     /**
+     * The same, for somebody with no email to send a new link to, who answers at HR's desk
+     * (module 10.2, P4): HR opens it with them again.
+     */
+    public static function thatLinkNoLongerOpensAskHr(string $company): self
+    {
+        return new self(
+            'This link does not open anything any more. Links last a couple of days and stop '
+            ."working once the answer has been given. Ask HR at {$company} to open it with you again."
+        );
+    }
+
+    /**
      * Sending the link somewhere it can never arrive.
      *
      * The address is the one thing about an external step that the client has to have got
@@ -881,16 +893,32 @@ class ProcessRefused extends RuntimeException
         return new self('Your company has no onboarding switched on, so none can be started.');
     }
 
-    /** An onboarding started without the candidate's personal email and phone, which every link to them needs (P4). */
-    public static function aCandidateNeedsAnEmailAndPhone(): self
+    /**
+     * An onboarding started without the candidate's phone. Their email is the client's form's
+     * to require: with none, HR fills their links in with them (module 10.2, D5).
+     */
+    public static function aCandidateNeedsAPhone(): self
     {
-        return new self("An onboarding needs the candidate's personal email and phone, so their links can reach them.");
+        return new self("An onboarding needs the candidate's phone, so HR can reach them.");
     }
 
-    /** A second onboarding for a candidate whose first is still open (module 10 step 7, P27). */
-    public static function alreadyBeingOnboarded(string $email, int $requestNumber): self
+    /**
+     * "Fill in with them" pressed by somebody who may not cancel the onboarding or open the
+     * document the step shows, or on a step that is not a candidate's own, waiting, with no
+     * email to send it to (module 10.2, P4).
+     */
+    public static function notOneYouMayFillIn(string $step): self
     {
-        return new self("{$email} is already being onboarded, from hiring request #{$requestNumber}.");
+        return new self("[{$step}] is not waiting to be filled in with the candidate by you.");
+    }
+
+    /**
+     * A second onboarding for a candidate whose first is still open (module 10 step 7, P27),
+     * named by their email, or with none by their first name and phone (module 10.2, P7).
+     */
+    public static function alreadyBeingOnboarded(string $who, int $requestNumber): self
+    {
+        return new self("{$who} is already being onboarded, from hiring request #{$requestNumber}.");
     }
 
     /** A file of candidates whose good lines would pass the request's positions (module 10 step 7, P2). */

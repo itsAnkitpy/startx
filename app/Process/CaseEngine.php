@@ -646,7 +646,8 @@ final class CaseEngine
     /**
      * Whether an exit's letters may go now: from the last working day on the company's own
      * calendar (Ankit, 26 November 2026), and only to a leaver with a personal address, the
-     * one their link goes to (step 4).
+     * one their link goes to (step 4). An offer goes by no emailed link, so it needs no
+     * address: a candidate with only a phone answers it with HR (module 10.2, D6).
      */
     private function refuseUnlessTheLettersMayGo(ProcessCase $case, ProcessStep $step): void
     {
@@ -657,7 +658,7 @@ final class CaseEngine
             throw ProcessRefused::notBeforeTheLastWorkingDay($about, $ahead->format('j F Y'));
         }
 
-        if ($case->whereToReachThem() === null) {
+        if (collect($step->issues())->contains(IssuedDocument::answeredThroughTheirLink(...)) && $case->whereToReachThem() === null) {
             throw ProcessRefused::thereIsNowhereToSendTheLetters($step->name, $about);
         }
     }
@@ -804,9 +805,11 @@ final class CaseEngine
                 'answered_at' => now(),
             ])->save();
 
+            // Filled in at HR's desk, it names who opened it there (module 10.2, P4).
             $answeredBy = [
                 'name' => $answered['name'] ?? null,
                 'email' => $answered['email'] ?? null,
+                ...(isset($answered['filled_in_by']) ? ['filled_in_by' => $answered['filled_in_by']] : []),
             ];
 
             $this->record($link->case, 'step_acted', null, array_filter([
@@ -1644,7 +1647,7 @@ final class CaseEngine
      * is now worthless.
      *
      * @param  User|null  $by  whoever sent it back, or nobody where a link declined a document
-     * @param  array{name: string|null, email: string|null}|array{}  $answeredBy  whoever declined it through their link
+     * @param  array{name: string|null, email: string|null, filled_in_by?: string}|array{}  $answeredBy  whoever declined it through their link
      */
     private function reopen(ProcessCase $case, ProcessStep $target, ?User $by, array $answeredBy = []): void
     {

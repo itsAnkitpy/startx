@@ -287,7 +287,7 @@ it('reads Yes or No, leaves out what a cell cannot answer, and counts only the l
             ->assertSet('problems', [
                 3 => ['The Previous city field is required.'],
                 4 => ['The Relocating? field must be Yes or No.', 'The Previous city field is required.'],
-                5 => [ProcessRefused::aCandidateNeedsAnEmailAndPhone()->getMessage()],
+                5 => [ProcessRefused::aCandidateNeedsAPhone()->getMessage()],
             ]);
 
         expect(ProcessCase::query()->whereNotNull('hiring_request_id')->get()->map(fn (ProcessCase $case): mixed => $case->answersSoFar()['relocating'])->all())

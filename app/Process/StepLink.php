@@ -7,6 +7,7 @@ use App\Models\CaseEvent;
 use App\Models\CaseStep;
 use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
+use App\Models\ProcessStep;
 use App\Models\User;
 use App\Notifications\Sender;
 use App\Notifications\TemplateCatalogue;
@@ -86,10 +87,11 @@ final class StepLink
      * two working links for one answer.
      *
      * @param  User|null  $chasedBy  whoever pressed the chase button on the case, where that is what sent it
+     * @param  User|null  $filledInBy  whoever is opening it on their own screen, with the person at the desk ({@see self::fillInWithThem()})
      */
-    public function issue(ProcessCase $case, int $sequence, ?User $chasedBy = null): string
+    public function issue(ProcessCase $case, int $sequence, ?User $chasedBy = null, ?User $filledInBy = null): string
     {
-        return DB::transaction(function () use ($case, $sequence, $chasedBy): string {
+        return DB::transaction(function () use ($case, $sequence, $chasedBy, $filledInBy): string {
             // The case's own row for the rest of this, and its live rows read again
             // behind it — the same order every other write in the engine takes. Two
             // people pressing "send me a new link" in the same second would otherwise
@@ -109,7 +111,9 @@ final class StepLink
                 throw ProcessRefused::thatStepIsNotAnsweredByALink($step->name);
             }
 
-            $person = $this->whoAnswersIt($case, $step->name);
+            $person = $filledInBy === null
+                ? $this->whoAnswersIt($case, $step->name)
+                : ['name' => (string) $case->personName(), 'email' => null];
             $token = Str::random(48);
 
             $available->attempt?->forceFill(['superseded_at' => now()])->save();
@@ -117,13 +121,14 @@ final class StepLink
             CaseStep::create([
                 'case_id' => $case->getKey(),
                 'sequence' => $sequence,
-                'external_assignee' => [
+                'external_assignee' => array_filter([
                     'name' => $person['name'],
                     'email' => $person['email'],
                     'token' => hash('sha256', $token),
                     'expires_at' => CarbonImmutable::now()->addHours(self::LastsHours)->toIso8601String(),
                     'opens' => 0,
-                ],
+                    'filled_in_by' => $filledInBy?->name,
+                ], fn (mixed $value) => $value !== null),
             ]);
 
             $address = $this->addressFor($case, $token);
@@ -131,17 +136,23 @@ final class StepLink
             // Named in the case's own history, because "who was asked" has to be
             // answerable a year later and the link itself is gone by then. The address is
             // written in full: this is the record a tribunal reads, and a masked address
-            // there proves nothing about who was asked.
+            // there proves nothing about who was asked. One opened at HR's desk has no
+            // address, and names whoever opened it, as the actor as well.
             CaseEvent::create([
                 'case_id' => $case->getKey(),
-                'actor_id' => null,
+                'actor_id' => $filledInBy?->getKey(),
                 'type' => self::IssuedEvent,
-                'payload' => [
+                'payload' => array_filter([
                     'step' => $step->name,
                     'sequence' => $sequence,
                     'sent_to' => $person['email'],
-                ],
+                    'filled_in_by' => $filledInBy?->name,
+                ], fn (mixed $value) => $value !== null),
             ]);
+
+            if ($filledInBy !== null) {
+                return $address;
+            }
 
             // Through the one thing that sends a message and writes down that it did, so
             // this shows on the case's own list of what was sent beside every other
@@ -174,6 +185,52 @@ final class StepLink
 
             return $address;
         });
+    }
+
+    /**
+     * Make a link for this step and hand its address to HR to open on their own screen, with
+     * the person at the desk, when there is no email to send it to (module 10.2, P4). Nothing
+     * is sent. Made at the press, because only a scrambled copy of any link is kept, so one
+     * made earlier could never be opened (D1). Pressing again replaces it, as asking again does.
+     *
+     * ponytail: only a candidate yet. Step 3 widens it to a leaver with no personal email.
+     */
+    public function fillInWithThem(ProcessCase $case, int $sequence, User $by): string
+    {
+        $step = $case->template->steps->firstWhere('sequence', $sequence);
+
+        if ($step === null || ! $this->mayFillIn($case, $step, $by)) {
+            throw ProcessRefused::notOneYouMayFillIn($step?->name ?? 'that step');
+        }
+
+        return $this->issue($case, $sequence, filledInBy: $by);
+    }
+
+    /**
+     * Whether this person may open this step with the candidate at their desk, asked by the
+     * case page's button and by the press alike: a step waiting to be filled in, on an
+     * onboarding they may cancel. A step that answers a document shows it on its page, so it
+     * also needs the case page's own right to open that document: the offer carries the pay,
+     * which the request's raiser may not see (module 10.2 step 2, security review).
+     */
+    public function mayFillIn(ProcessCase $case, ProcessStep $step, User $by): bool
+    {
+        $kind = $step->answers();
+
+        return $this->waitsToBeFilledIn($case, $step)
+            && (new Onboarding)->mayCancel($by, $case)
+            && ($kind === null || $by->can(IssuedDocument::openedByOf($kind), $case));
+    }
+
+    /**
+     * Whether this step, once it is somebody's turn, is filled in with the person at HR's desk
+     * rather than sent: a candidate's own step, and no email to send it to (module 10.2).
+     */
+    public function waitsToBeFilledIn(ProcessCase $case, ProcessStep $step): bool
+    {
+        return $case->template->subject_kind === 'candidate'
+            && $this->assignees->isForSomebodyWithNoAccount($step)
+            && $case->whereToReachThem() === null;
     }
 
     /**

@@ -188,14 +188,16 @@ final class Chasing
      * has not been said.
      *
      * A step only a link can answer is sent its link instead, which is the same news for
-     * somebody with no account, and it goes nowhere else: nobody here can answer it.
+     * somebody with no account, and it goes nowhere else: nobody here can answer it. One for a
+     * candidate with no email is told to whoever started the onboarding, like a step of
+     * theirs, since they fill it in with them (module 10.2, D2).
      *
      * @param  User|null  $by  whoever's press made it available, who is looking at the screen
      * @param  string  $cameBack  who sent it back and why, as a whole sentence, or nothing
      */
     public function itIsYourTurn(AvailableStep $step, ?User $by, string $cameBack = ''): void
     {
-        if ($this->resolver->isForSomebodyWithNoAccount($step->step)) {
+        if ($this->resolver->isForSomebodyWithNoAccount($step->step) && ! (new StepLink)->waitsToBeFilledIn($step->case, $step->step)) {
             try {
                 (new StepLink)->issue($step->case, $step->step->sequence);
             } catch (ProcessRefused $nowhereToSendIt) {
@@ -258,6 +260,11 @@ final class Chasing
             return $this->whoCanBeChasedBy($step, $by)->pluck('name')->all();
         }
 
+        // Filled in with them at HR's desk, so a chase, which emails them, could only be refused (module 10.2, D4).
+        if ((new StepLink)->waitsToBeFilledIn($step->case, $step->step)) {
+            return [];
+        }
+
         $name = $step->case->personName();
 
         return $name === null || $step->case->subject?->is($by) ? [] : [$name];
@@ -299,6 +306,16 @@ final class Chasing
      */
     private function holdersToday(AvailableStep $step): Collection
     {
+        // A candidate's own step filled in with them at HR's desk is told to and reminded to
+        // whoever started the onboarding, while they can still sign in (module 10.2, D2, D7).
+        // For messages only: routing still gives it to nobody, so it is in nobody's queue and
+        // only the candidate's own page answers it.
+        if ((new StepLink)->waitsToBeFilledIn($step->case, $step->step)) {
+            $starter = $step->case->initiatedBy;
+
+            return collect($starter instanceof User && $starter->active && $starter->work_email !== null ? [$starter] : []);
+        }
+
         $pickedUpBy = $step->isPickedUp() ? $step->attempt->assignee : null;
 
         if ($pickedUpBy instanceof User) {

@@ -65,7 +65,6 @@ class UserForm
                             // Emptied, it stops them signing in (module 10.2, P1), so it is
                             // the switch's power below and asked about the same person.
                             ->required(fn (?User $record): bool => $record?->work_email !== null && ! self::maySwitchTheirAccountOff($record))
-                            ->validationMessages(['required' => 'Leaving this empty stops them signing in, and you may not do that for this person.'])
                             // So the password box below appears once an address is typed.
                             ->live(onBlur: true)
                             ->maxLength(255)
@@ -76,7 +75,9 @@ class UserForm
                                     TenantContext::id(),
                                 ),
                             )
+                            // One call for both: a second call replaces the first one's messages.
                             ->validationMessages([
+                                'required' => 'Leaving this empty stops them signing in, and you may not do that for this person.',
                                 'unique' => 'Somebody here already signs in with that address.',
                             ]),
 

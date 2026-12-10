@@ -109,12 +109,12 @@ it('refuses a start past the request positions, and counts no cancelled one', fu
         $onboarding = new Onboarding;
         $first = $onboarding->start(theApprovedRequest(), whoMayHire('anjali'), aCandidate());
 
-        expect(fn () => $onboarding->start(theApprovedRequest(), whoMayHire('priya'), aCandidate(['personal_email' => 'ravi@personal.example'])))
+        expect(fn () => $onboarding->start(theApprovedRequest(), whoMayHire('priya'), aCandidate(['first_name' => 'Ravi', 'personal_email' => 'ravi@personal.example'])))
             ->toThrow(ProcessRefused::class, 'This hiring request is for 1 position, and 1 onboarding has already been started from it.');
 
         // The page says so too, and starts nothing.
         theStartPage(whoMayHire('anjali'), theApprovedRequest())
-            ->set('answers', aCandidate(['personal_email' => 'ravi@personal.example']))
+            ->set('answers', aCandidate(['first_name' => 'Ravi', 'personal_email' => 'ravi@personal.example']))
             ->call('start')
             ->assertNotified('This hiring request is for 1 position, and 1 onboarding has already been started from it.')
             ->assertNoRedirect();
@@ -243,12 +243,13 @@ it('does not let the browser swap the request once the page is open', function (
     });
 });
 
-it('cannot start one without the candidate personal email and phone', function () {
+it('cannot start one without the candidate phone, though the email may be left empty', function () {
     TenantContext::run($this->meridian, function () {
         theStartPage(whoMayHire('anjali'), theApprovedRequest())
             ->set('answers', aCandidate(['personal_email' => '', 'personal_phone' => '']))
             ->call('start')
-            ->assertHasErrors(['answers.personal_email' => 'required', 'answers.personal_phone' => 'required']);
+            ->assertHasErrors(['answers.personal_phone' => 'required'])
+            ->assertHasNoErrors('answers.personal_email');
 
         theStartPage(whoMayHire('anjali'), theApprovedRequest())
             ->set('answers', aCandidate(['personal_email' => 'not an address']))
@@ -275,7 +276,7 @@ it('refuses a start the company own form lets through without the phone', functi
 
         expect(fn () => (new Onboarding)->start(theApprovedRequest(), whoMayHire('anjali'), [
             'first_name' => 'Asha', 'personal_email' => 'asha@personal.example',
-        ]))->toThrow(ProcessRefused::class, "An onboarding needs the candidate's personal email and phone");
+        ]))->toThrow(ProcessRefused::class, "An onboarding needs the candidate's phone");
 
         expect(onboardingsStarted())->toBe(0);
     });
@@ -430,21 +431,29 @@ it('shows the candidate their email and phone back, and later links go to the co
     expect(theLastLinkSentTo('asha.verma@personal.example'))->not->toBeNull();
 });
 
-it('refuses to empty or break the email the candidate is reached at', function () {
+it('refuses to break the email the candidate is reached at, and an emptied box leaves it as it was', function () {
     TenantContext::run($this->meridian, fn () => (new Onboarding)->start(theApprovedRequest(), whoMayHire('anjali'), aCandidate()));
 
     $token = theLastLinkSentTo('asha@personal.example');
 
     TenantContext::run($this->meridian, function () use ($token) {
         Livewire::test(AnswerThroughALink::class, ['token' => $token])
-            ->set('answers.personal_email', '')
-            ->call('answer', 'approved')
-            ->assertHasErrors(['answers.personal_email' => 'required']);
-
-        Livewire::test(AnswerThroughALink::class, ['token' => $token])
             ->set('answers.personal_email', 'asha at home')
             ->call('answer', 'approved')
             ->assertHasErrors(['answers.personal_email' => 'email']);
+
+        expect(ProcessCase::query()->whereNotNull('hiring_request_id')->sole()->whereToReachThem()['email'])
+            ->toBe('asha@personal.example');
+
+        // Meridian's form leaves the email optional for a candidate with only a phone (module
+        // 10.2, D5). An empty box is no answer, so the address typed at the start still stands.
+        Livewire::test(AnswerThroughALink::class, ['token' => $token])
+            ->set('answers.personal_email', '')
+            ->set('answers.date_of_birth', '1998-05-14')
+            ->set('answers.bank_account', '50100234567890')
+            ->set('answers.ifsc', 'HDFC0001234')
+            ->call('answer', 'approved')
+            ->assertHasNoErrors();
 
         expect(ProcessCase::query()->whereNotNull('hiring_request_id')->sole()->whereToReachThem()['email'])
             ->toBe('asha@personal.example');

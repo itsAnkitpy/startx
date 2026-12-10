@@ -433,7 +433,10 @@ class CaseHistory
         // case that had stalled.
         if ($running && in_array((int) $step->sequence, $open, true)) {
             return [
-                'said' => 'Waiting on somebody to answer it.',
+                // A candidate with no email answers at HR's desk (module 10.2, P4).
+                'said' => (new StepLink)->waitsToBeFilledIn($case, $step)
+                    ? 'Waiting to be filled in with '.$case->personName().', who has no email.'
+                    : 'Waiting on somebody to answer it.',
                 'tone' => 'later',
             ];
         }
@@ -487,9 +490,13 @@ class CaseHistory
             // the leaver confirming their own handover has no login and answers through a
             // link. Saying it was "picked up" put the case on their desk, when in truth
             // nothing has happened since the link was sent.
-            return $row->assignee_id === null
-                ? "Sent to {$who} to answer through a link. Not answered yet."
-                : "Picked up by {$who}, not yet answered.";
+            $filledInBy = ((array) $row->external_assignee)['filled_in_by'] ?? null;
+
+            return match (true) {
+                $row->assignee_id !== null => "Picked up by {$who}, not yet answered.",
+                $filledInBy !== null => "Opened by {$filledInBy} to fill in with {$who}. Not answered yet.",
+                default => "Sent to {$who} to answer through a link. Not answered yet.",
+            };
         }
 
         $said = $this->said($step, (string) $row->outcome);
@@ -619,14 +626,20 @@ class CaseHistory
      * has ever read it, so an approval Priya gave on Rakesh's behalf has read on this page
      * as an approval Priya gave — which is the record a tribunal would be handed. The
      * queue card says it before she answers; this is the same fact read back a year later.
+     * An answer a candidate gave at HR's desk names who opened it there (module 10.2, P4).
      *
      * @param  array<string, mixed>  $said  One line of the trail, as the engine wrote it.
      */
     private function onWhoseBehalf(array $said): string
     {
         $away = (string) (((array) ($said['covering_for'] ?? []))['name'] ?? '');
+        $filledInBy = (string) (((array) ($said['answered_by'] ?? []))['filled_in_by'] ?? '');
 
-        return $away === '' ? '' : ", on {$away}'s behalf while covering for them";
+        return match (true) {
+            $away !== '' => ", on {$away}'s behalf while covering for them",
+            $filledInBy !== '' => ", filled in with {$filledInBy}",
+            default => '',
+        };
     }
 
     /**

@@ -85,7 +85,7 @@ class StartOnboarding extends Page
         abort_if($this->firstStep() === null, 404);
     }
 
-    /** Open the onboarding and send the candidate their link, as one press. */
+    /** Open the onboarding and send the candidate their link, or with no email have it waiting to be filled in with them, as one press. */
     public function start(): void
     {
         $first = $this->firstStep();
@@ -106,9 +106,13 @@ class StartOnboarding extends Page
             return;
         }
 
+        $email = $case->whereToReachThem()['email'] ?? null;
+
         Notification::make()->success()
             ->title('Onboarding started for '.$case->candidateName().'.')
-            ->body('A link to check their details is on its way to '.$case->whereToReachThem()['email'].'.')
+            ->body($email === null
+                ? 'They have no email, so go through their details with them: press "Fill in with them" on the case.'
+                : 'A link to check their details is on its way to '.$email.'.')
             ->send();
 
         $this->redirect(CaseResource::getUrl('view', ['record' => $case]));
@@ -173,7 +177,7 @@ class StartOnboarding extends Page
         // Amber when every line was turned back, so a green tick never says nothing happened.
         Notification::make()->status($done['started'] === 0 ? 'warning' : 'success')
             ->title($done['started'].' '.($done['started'] === 1 ? 'onboarding' : 'onboardings').' started.')
-            ->body($left === 0 ? 'Each candidate is emailed a link to check their details.' : $left.' '.($left === 1 ? 'line was' : 'lines were').' not, as listed under the upload.')
+            ->body($left === 0 ? 'Each candidate with an email is sent a link to check their details. The rest are filled in with them, from each case.' : $left.' '.($left === 1 ? 'line was' : 'lines were').' not, as listed under the upload.')
             ->send();
     }
 

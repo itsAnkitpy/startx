@@ -30,7 +30,7 @@
                 </x-filament::fieldset>
             @endif
 
-            <p style="font-size: 0.875rem;">The candidate is emailed a link at once, to check their email and phone.</p>
+            <p style="font-size: 0.875rem;">The candidate is emailed a link at once, to check their email and phone. With no email, you go through it with them from the case.</p>
 
             <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem;">
                 <x-filament::button color="success" wire:click="start" wire:loading.attr="disabled">

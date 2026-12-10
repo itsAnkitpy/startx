@@ -138,12 +138,14 @@ final class Onboarding
 
             $engine->decide($case, (int) $process->steps->first()->sequence, 'approved', $by, $answers);
 
-            // Whatever the company's own form asks, every link to the candidate needs both.
+            // Whatever the company's own form asks, HR needs a way to reach them. The email is the
+            // client's form's to require: with none, their links are filled in with them (module
+            // 10.2, D5).
             $case->unsetRelation('liveSteps');
             $given = $case->answersSoFar();
 
-            if ($case->whereToReachThem() === null || trim((string) ($given[ProcessCase::PersonalPhone] ?? '')) === '') {
-                throw ProcessRefused::aCandidateNeedsAnEmailAndPhone();
+            if (trim((string) ($given[ProcessCase::PersonalPhone] ?? '')) === '') {
+                throw ProcessRefused::aCandidateNeedsAPhone();
             }
 
             // Somebody here already, working or gone, before anybody is asked anything about
@@ -157,32 +159,62 @@ final class Onboarding
     /**
      * One candidate, one open onboarding (module 10 step 7, P27): refused when the personal
      * email, case ignored, is on an onboarding at this company still open and not cancelled.
-     * A turned-down one is closed. A finished one made the person, whom
+     * Or, with an email or without, the same phone and first name, spaces and capitals ignored
+     * (module 10.2, P7): one started with only a phone is found again once HR has the email.
+     * Families share a phone, so the phone alone would turn back a helper's brother. A
+     * turned-down one is closed. A finished one made the person, whom
      * {@see NewEmployee::refuseIfTheyAreKnown()} refuses.
      *
      * Matched on any of the case's answers, so the address the candidate corrected away from
      * still finds them. Mostly for the file: HR fixes its bad lines and uploads all of it again.
+     *
+     * ponytail: "+91 98765 43210" and "9876543210" are different phones here. Compare the last
+     * ten digits if HR typing the same phone two ways proves common.
      *
      * @param  array<string, mixed>  $answers  what was typed on the onboarding's first step
      */
     public function refuseIfAlreadyBeingOnboarded(array $answers): void
     {
         $email = mb_strtolower(trim((string) ($answers[ProcessCase::PersonalEmail] ?? '')));
+        $phone = self::squashed($answers[ProcessCase::PersonalPhone] ?? null);
+        $firstName = self::squashed($answers['first_name'] ?? null);
 
-        if ($email === '') {
-            return;
+        // Each way of matching, named as the refusal names it: the email first, so a match on
+        // it says the address HR typed.
+        $ways = [];
+
+        if ($email !== '') {
+            $ways[$email] = ["lower(payload->>'".ProcessCase::PersonalEmail."')" => $email];
         }
 
-        $open = ProcessCase::query()
-            ->whereNotNull('hiring_request_id')
-            ->whereNull('closed_at')
-            ->whereNull('cancelled_at')
-            ->whereHas('liveSteps', fn (Builder $step) => $step->whereRaw("lower(payload->>'".ProcessCase::PersonalEmail."') = ?", [$email]))
-            ->with('hiringRequest')
-            ->first();
-
-        if ($open !== null) {
-            throw ProcessRefused::alreadyBeingOnboarded($email, (int) $open->hiringRequest->number);
+        if ($phone !== '' && $firstName !== '') {
+            $ways[trim((string) $answers['first_name']).' on '.trim((string) $answers[ProcessCase::PersonalPhone])] = [
+                "regexp_replace(lower(payload->>'".ProcessCase::PersonalPhone."'), '\\s', '', 'g')" => $phone,
+                "regexp_replace(lower(payload->>'first_name'), '\\s', '', 'g')" => $firstName,
+            ];
         }
+
+        foreach ($ways as $who => $matches) {
+            $open = ProcessCase::query()
+                ->whereNotNull('hiring_request_id')
+                ->whereNull('closed_at')
+                ->whereNull('cancelled_at');
+
+            foreach ($matches as $answer => $value) {
+                $open->whereHas('liveSteps', fn (Builder $step) => $step->whereRaw("{$answer} = ?", [$value]));
+            }
+
+            $open = $open->with('hiringRequest')->first();
+
+            if ($open !== null) {
+                throw ProcessRefused::alreadyBeingOnboarded($who, (int) $open->hiringRequest->number);
+            }
+        }
+    }
+
+    /** An answer with its spaces taken out and its capitals lowered, as P7 compares a phone and a name. */
+    public static function squashed(mixed $answer): string
+    {
+        return (string) preg_replace('/\s+/u', '', mb_strtolower(trim((string) $answer)));
     }
 }

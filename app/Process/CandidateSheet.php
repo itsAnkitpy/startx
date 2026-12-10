@@ -212,9 +212,9 @@ final class CandidateSheet
 
     /**
      * Each line read against the first step's own rules, with the page's choices added. A
-     * line the start would refuse for want of an email or phone is refused here, so it is not
-     * counted against the positions, and a personal email already on a line going ahead is
-     * refused the second time.
+     * line the start would refuse for want of a phone is refused here, so it is not counted
+     * against the positions, and a personal email already on a line going ahead is refused the
+     * second time, as is the same phone and first name, with an email or without (P7).
      *
      * @param  array<int, array<string, string>>  $lines
      * @param  array<string, mixed>  $picks
@@ -227,7 +227,7 @@ final class CandidateSheet
         $columns = $this->columns($first);
         $dates = $columns->where('type', FormField::Date)->pluck('key');
         $yesOrNo = $columns->where('type', FormField::Boolean)->pluck('key');
-        $ready = $problems = $seen = [];
+        $ready = $problems = $seen = $seenPhones = [];
 
         foreach ($lines as $row => $line) {
             $wrong = $unreadable = [];
@@ -263,18 +263,24 @@ final class CandidateSheet
             $wrong = [...$wrong, ...Validator::make($answers, $rules, ['boolean' => 'The :attribute field must be Yes or No.'], $labels)->errors()->all()];
 
             $email = mb_strtolower((string) ($answers[ProcessCase::PersonalEmail] ?? ''));
+            $phoneAndName = Onboarding::squashed($answers[ProcessCase::PersonalPhone] ?? null).'|'.Onboarding::squashed($answers['first_name'] ?? null);
 
-            if ($wrong === [] && ($email === '' || trim((string) ($answers[ProcessCase::PersonalPhone] ?? '')) === '')) {
-                $wrong[] = ProcessRefused::aCandidateNeedsAnEmailAndPhone()->getMessage();
+            if ($wrong === [] && trim((string) ($answers[ProcessCase::PersonalPhone] ?? '')) === '') {
+                $wrong[] = ProcessRefused::aCandidateNeedsAPhone()->getMessage();
             }
 
+            // The same email as a line going ahead, or else the same phone and first name,
+            // whichever of the two lines has an email (P7).
             if ($email !== '' && isset($seen[$email])) {
                 $wrong[] = 'The same personal email as row '.$seen[$email].'.';
+            } elseif (isset($seenPhones[$phoneAndName])) {
+                $wrong[] = 'The same phone and first name as row '.$seenPhones[$phoneAndName].'.';
             }
 
             if ($wrong === []) {
                 $ready[$row] = $answers;
                 $seen[$email] = $row;
+                $seenPhones[$phoneAndName] ??= $row;
             } else {
                 $problems[$row] = $wrong;
             }
