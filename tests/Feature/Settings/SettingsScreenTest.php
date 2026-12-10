@@ -128,7 +128,7 @@ it('offers who picks up a step nobody holds by name, never somebody switched off
 
         $page->fillForm([AssigneeResolver::StandInSetting => (string) $rohit->getKey()])
             ->call('save')
-            ->assertHasFormErrors([AssigneeResolver::StandInSetting => 'That person no longer works here. Choose somebody else, or clear the box.']);
+            ->assertHasFormErrors([AssigneeResolver::StandInSetting => 'That person can no longer sign in. Choose somebody else, or clear the box.']);
 
         $page->fillForm([AssigneeResolver::StandInSetting => (string) $rakesh->getKey()])
             ->call('save')
@@ -137,6 +137,23 @@ it('offers who picks up a step nobody holds by name, never somebody switched off
         app(Settings::class)->forget();
 
         expect(app(Settings::class)->get(AssigneeResolver::StandInSetting))->toBe($rakesh->getKey());
+    });
+});
+
+it('never offers somebody with no work email to pick up a step nobody holds', function () {
+    $meridian = meridianSeeded();
+
+    TenantContext::run($meridian, function () {
+        // A helper who never signs in is passed over by routing (module 10.2, P2), so as the
+        // stand-in they would leave every such step with nobody on it.
+        $rohit = meridiansPersonCalled('rohit');
+        $rohit->update(['work_email' => null]);
+
+        Livewire::actingAs(meridiansPersonCalled('chandni'))->test(CompanySettings::class)
+            ->assertFormFieldExists(AssigneeResolver::StandInSetting, fn ($field): bool => ! array_key_exists($rohit->getKey(), $field->getOptions()))
+            ->fillForm([AssigneeResolver::StandInSetting => (string) $rohit->getKey()])
+            ->call('save')
+            ->assertHasFormErrors([AssigneeResolver::StandInSetting => 'That person can no longer sign in. Choose somebody else, or clear the box.']);
     });
 });
 

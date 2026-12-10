@@ -268,7 +268,8 @@ class Succession extends Model
         // A successor who cannot sign in inherits the work into a hole: nothing resolves
         // to a dead account, so thirty-four reporting lines and a branch's approvals
         // would all fall to the client's stand-in with nobody having asked for that.
-        if (! $successor->active) {
+        // Nor one with no work email, who never signs in (module 10.2, P1).
+        if (! $successor->active || $successor->work_email === null) {
             throw ProcessRefused::theSuccessorCannotSignIn($successor->name);
         }
 

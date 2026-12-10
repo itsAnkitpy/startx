@@ -66,6 +66,10 @@ class AppServiceProvider extends ServiceProvider
         // deactivated while somebody is signed in stops working on their very next
         // request, which is exactly what an exit on a last working day should do.
         //
+        // Nor does an account with no work email sign in (module 10.2, P1), and a work email
+        // taken off somebody signed in ends their session the same way. Asked here as well
+        // as by the address typed, because the framework reads an empty one as "is null".
+        //
         // What a leaver is still owed after that date — the relieving letter, the
         // settlement statement, the yearly salary tax certificate, a disputed settlement
         // line — travels on signed links to a personal address and needs no account at all.
@@ -77,7 +81,7 @@ class AppServiceProvider extends ServiceProvider
             $provider = new EloquentUserProvider($app['hash'], $config['model']);
 
             return $config['model'] === User::class
-                ? $provider->withQuery(fn (Builder $query) => $query->where('active', true))
+                ? $provider->withQuery(fn (Builder $query) => $query->where('active', true)->whereNotNull('work_email'))
                 : $provider;
         });
 

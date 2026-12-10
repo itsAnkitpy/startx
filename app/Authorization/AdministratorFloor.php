@@ -136,7 +136,8 @@ class AdministratorFloor
             })
             ->where('roles.key', Role::AdministratorKey)
             ->whereNull('role_assignments.org_unit_id')
-            ->where('users.active', true);
+            ->where('users.active', true)
+            ->whereNotNull('users.work_email');
 
         if ($exceptAssignmentId !== null) {
             $query->where('role_assignments.id', '!=', $exceptAssignmentId);
@@ -158,7 +159,7 @@ class AdministratorFloor
      */
     private static function wouldBeANewAdministrator(int $userId): bool
     {
-        $canSignIn = User::query()->whereKey($userId)->where('active', true)->exists();
+        $canSignIn = User::query()->whereKey($userId)->where('active', true)->whereNotNull('work_email')->exists();
 
         return $canSignIn && ! RoleAssignment::query()
             ->where('user_id', $userId)

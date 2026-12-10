@@ -91,6 +91,18 @@ final class DailySummary
      */
     private function send(User $person, Tenant $company, Collection $messages): ?NotificationDelivery
     {
+        // Their work email was taken off after these were held (module 10.2), and a summary
+        // with nowhere to go is never written, so each says it was not sent rather than
+        // waiting for ever.
+        if ($this->sender->whoAndWhere(null, $person)['email'] === '') {
+            NotificationDelivery::query()->whereKey($messages->modelKeys())->update([
+                'status' => NotificationDelivery::Undelivered,
+                'failure_reason' => 'Not sent: they have no work email for their daily summary',
+            ]);
+
+            return null;
+        }
+
         $more = $messages->count() - self::AtMost;
 
         $summary = $this->sender->sendTheDailySummary($person, [

@@ -212,6 +212,24 @@ it('climbs to the manager above when the manager has left the company', function
     });
 });
 
+it('climbs past a manager who never signs in, as past one who has left', function () {
+    TenantContext::run($this->meridian, function () {
+        $units = meridiansStructure();
+        $chandni = personIn($units['north'], 'Chandni Iyer');
+        $deepak = personIn($units['shimla'], 'Deepak Rao', $chandni);
+        $ramesh = personIn($units['shimla'], 'Ramesh Kumar', $deepak);
+
+        // Deepak supervises the packing floor and has no work email (module 10.2, P2). He is
+        // still the right "reports to" on Ramesh's record; the step goes above him.
+        $deepak->update(['work_email' => null]);
+
+        $exit = anExitWhoseOneStepIs(fn ($step) => $step);
+        $case = (new CaseEngine)->open($exit, $ramesh, $chandni);
+
+        expect(whoHoldsIt($case))->toBe(['Chandni Iyer']);
+    });
+});
+
 it('gives a step to the manager of whoever opened the case, where the step says so', function () {
     TenantContext::run($this->meridian, function () {
         $units = meridiansStructure();

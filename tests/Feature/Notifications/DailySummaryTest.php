@@ -154,6 +154,29 @@ it('holds "your turn" and news of a request somebody raised for one email at the
     });
 });
 
+it('says a held message was not sent once its person has no work email left, rather than holding it for ever', function () {
+    TenantContext::run($this->meridian, function () {
+        $chandni = bundleColleague('chandni');
+        $chandni->update(['daily_summary_hour' => 18]);
+
+        $this->travelTo(bundleOnClock('2026-11-16 10:00'));
+        bundleRakeshAcceptsDeepaksResignation();
+
+        $held = NotificationDelivery::query()->where('recipient_user_id', $chandni->getKey())->get();
+
+        // She moves to the floor and stops signing in (module 10.2).
+        $chandni->update(['work_email' => null]);
+
+        $this->travelTo(bundleOnClock('2026-11-16 18:00'));
+        bundlePass();
+
+        expect($held)->not->toBeEmpty()
+            ->and($held->fresh()->pluck('status')->unique()->all())->toBe([NotificationDelivery::Undelivered])
+            ->and($held->fresh()->pluck('failure_reason')->unique()->all())->toBe(['Not sent: they have no work email for their daily summary'])
+            ->and(bundleMailSinceLastAsked()['summaries'])->toBe([]);
+    });
+});
+
 it('leaves a message written after the hour for the next day', function () {
     TenantContext::run($this->meridian, function () {
         bundleColleague('chandni')->update(['daily_summary_hour' => 18]);

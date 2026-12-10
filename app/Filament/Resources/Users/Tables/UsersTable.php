@@ -9,7 +9,6 @@ use App\Models\User;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
-use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -45,6 +44,7 @@ class UsersTable
 
                 TextColumn::make('work_email')
                     ->label('Work email')
+                    ->placeholder('—')
                     ->searchable()
                     ->sortable(),
 
@@ -67,8 +67,13 @@ class UsersTable
                 TextColumn::make('active')
                     ->label('Sign-in')
                     ->badge()
-                    ->formatStateUsing(fn (bool $state): string => $state ? 'Can sign in' : 'Switched off')
-                    ->color(fn (User $record): string => $record->active ? 'success' : 'gray')
+                    ->formatStateUsing(fn (bool $state, User $record): string => match (true) {
+                        ! $state => 'Switched off',
+                        // No work email: a record and no login (module 10.2, P1).
+                        $record->work_email === null => 'Does not sign in',
+                        default => 'Can sign in',
+                    })
+                    ->color(fn (User $record): string => $record->active && $record->work_email !== null ? 'success' : 'gray')
                     ->sortable(),
             ])
             ->defaultSort('first_name')
@@ -83,11 +88,15 @@ class UsersTable
                             fn (Builder $job) => $job->where('org_unit_id', $data['value']),
                         )),
 
-                TernaryFilter::make('active')
+                SelectFilter::make('sign_in')
                     ->label('Sign-in')
-                    ->trueLabel('Can sign in')
-                    ->falseLabel('Switched off')
-                    ->placeholder('All'),
+                    ->options(['yes' => 'Can sign in', 'never' => 'Does not sign in', 'off' => 'Switched off'])
+                    ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
+                        'yes' => $query->where('active', true)->whereNotNull('work_email'),
+                        'never' => $query->where('active', true)->whereNull('work_email'),
+                        'off' => $query->where('active', false),
+                        default => $query,
+                    }),
             ])
             ->emptyStateHeading('Nobody added yet')
             ->emptyStateDescription('Add everybody who works here. Each person gets their job recorded on their own page, so a move between departments is a new dated row rather than an edit.')

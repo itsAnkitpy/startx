@@ -423,3 +423,15 @@ it('says sign-in is already off on Deepak\'s exit when HR switched him off by ha
             ->assertDontSee('Switches off once');
     });
 });
+
+it('says Deepak does not sign in on his exit when he has no work email, not that his sign-in switches off', function () {
+    TenantContext::run($this->meridian, function () {
+        // Read before the address goes, since that is how this file finds him.
+        $exit = meridianExitAbout('deepak');
+        meridianEmployee('deepak')->update(['work_email' => null]);
+
+        chandniOpens($exit)
+            ->assertSee('Does not sign in')
+            ->assertDontSee('Switches off once');
+    });
+});

@@ -709,7 +709,9 @@ class MyQueue extends Page implements HasTable
             // says where their password link went (step 4).
             match (true) {
                 $outcome === 'approved' && $waiting?->step->createsThePerson() => $waiting->case->personName()
-                    ."'s account was created. A link to set their password went to their work email.",
+                    ."'s account was created. ".(blank($this->answers[$caseId][$sequence][NewEmployee::WorkEmail] ?? null)
+                        ? 'No sign-in: no work email given.'
+                        : 'A link to set their password went to their work email.'),
                 $outcome === 'approved' && $waiting !== null && $waiting->step->issues() !== [] => $waiting->case->personName()."'s "
                     .(count($waiting->step->issues()) === 1
                         ? strtolower(IssuedDocument::nameOf($waiting->step->issues()[0])).' was issued.'

@@ -182,6 +182,13 @@ final class Sender
             return null;
         }
 
+        // Somebody with no address at all: a helper who never signs in and gave no personal
+        // email (module 10.2). Written, it would fail at the mail server and be tried again by
+        // the scheduled pass for nothing.
+        if ($person['email'] === '') {
+            return null;
+        }
+
         $delivery = NotificationDelivery::create([
             'case_id' => $case?->getKey(),
             'step_sequence' => $stepSequence,

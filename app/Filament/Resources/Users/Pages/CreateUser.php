@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Users\Pages;
 
 use App\Filament\Resources\Users\UserResource;
 use Filament\Resources\Pages\CreateRecord;
+use Illuminate\Support\Str;
 
 /**
  * Adding somebody records who they are and nothing about their job, and then lands on
@@ -18,4 +19,19 @@ class CreateUser extends CreateRecord
     protected static string $resource = UserResource::class;
 
     protected static ?string $title = 'Add somebody';
+
+    /**
+     * Somebody who never signs in is asked no password (module 10.2, P1). Nobody knows the
+     * one they get, as with a new employee's (module 10, P12), and a work email added later
+     * gives them their own through "Forgot password" (P3).
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function mutateFormDataBeforeCreate(array $data): array
+    {
+        $data['password'] ??= Str::random(64);
+
+        return $data;
+    }
 }

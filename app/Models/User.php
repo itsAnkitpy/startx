@@ -83,6 +83,13 @@ class User extends Authenticatable implements FilamentUser
             if ($user->isDirty('active')) {
                 $user->deactivated_at = $user->active ? null : now();
             }
+
+            // No work email means no sign-in (module 10.2, P1), stored as null: two empty
+            // strings would collide on the one-address-per-company rule, and one could be
+            // matched by a lookup.
+            if (blank($user->work_email)) {
+                $user->work_email = null;
+            }
         });
     }
 

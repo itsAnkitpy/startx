@@ -957,14 +957,15 @@ class MeridianSeeder extends Seeder
     }
 
     /**
-     * What HR types to create the account: the work email they will sign in with, and the code,
-     * which comes filled in from the company's pattern.
+     * What HR types to create the account: the work email they will sign in with, left empty for
+     * somebody who never signs in (module 10.2), and the code, which comes filled in from the
+     * company's pattern.
      */
     private function newEmployeeForm(): FormDefinition
     {
         $form = FormDefinition::factory()->named('new_employee', 'The new employee')->create();
 
-        FormField::factory()->on($form)->at(1)->required()
+        FormField::factory()->on($form)->at(1)
             ->asking(NewEmployee::WorkEmail, 'Work email')->limitedBy(['max_length' => 255])->create();
 
         FormField::factory()->on($form)->at(2)

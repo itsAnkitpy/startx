@@ -610,6 +610,8 @@ final class AssigneeResolver
         $answer = $this->peopleWhoCanAct[$this->forThisCompany(implode(',', $candidateIds).'|'.($passedOverId ?? '-'))] ??= User::query()
             ->whereIn('id', $candidateIds)
             ->where('active', true)
+            // Somebody who never signs in is passed over like a switched-off account (module 10.2, P2).
+            ->whereNotNull('work_email')
             ->orderBy('id')
             ->get();
 

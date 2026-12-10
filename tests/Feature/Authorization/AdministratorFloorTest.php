@@ -211,3 +211,25 @@ it('lets a person drop one of their two administrator grants', function () {
         expect(AdministratorFloor::count())->toBe(2);
     });
 });
+
+it('does not count somebody who never signs in as one of the two', function () {
+    // Ramesh has no work email (module 10.2), so holding the role he can put nothing back.
+    TenantContext::run($this->meridian, function () {
+        $grants = appointAdministrators(2);
+        User::factory()->named('Ramesh Kumar')->create(['work_email' => null])
+            ->roleAssignments()->create(['role_id' => $grants[0]->role_id]);
+
+        expect(AdministratorFloor::count())->toBe(2);
+
+        $grants[0]->delete();
+    });
+})->throws(TooFewAdministrators::class);
+
+it('refuses to move an administrator grant onto somebody who never signs in when only one would remain', function () {
+    TenantContext::run($this->meridian, function () {
+        $grants = appointAdministrators(2);
+        $ramesh = User::factory()->named('Ramesh Kumar')->create(['work_email' => null]);
+
+        $grants[0]->update(['user_id' => $ramesh->getKey()]);
+    });
+})->throws(TooFewAdministrators::class);

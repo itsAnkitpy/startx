@@ -316,6 +316,12 @@ it('refuses a successor who is the leaver, or who cannot sign in', function () {
         // hole and land on the client's stand-in with nobody having asked for that.
         expect(fn () => Succession::handOver($exit, $world['priya'], $world['chandni']))
             ->toThrow(ProcessRefused::class, 'their account cannot sign in');
+
+        // Nor does somebody with no work email, who never signs in (module 10.2, P1).
+        $world['deepak']->update(['work_email' => null]);
+
+        expect(fn () => Succession::handOver($exit, $world['deepak'], $world['chandni']))
+            ->toThrow(ProcessRefused::class, 'their account cannot sign in');
     });
 });
 

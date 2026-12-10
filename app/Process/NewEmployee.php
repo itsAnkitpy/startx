@@ -150,14 +150,15 @@ final class NewEmployee
 
         $this->refuseIfTheyAreKnown($all);
 
-        $email = mb_strtolower((string) $text(self::WorkEmail));
+        // Left empty, they never sign in (module 10.2, P1): no address to check, and no link.
+        $email = $text(self::WorkEmail) === null ? null : mb_strtolower((string) $text(self::WorkEmail));
         $code = (string) $text(self::EmployeeCode);
 
-        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+        if ($email !== null && filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
             throw ProcessRefused::notAWorkEmail($email);
         }
 
-        $hasTheEmail = User::query()->whereRaw('lower(work_email) = ?', [$email])->first();
+        $hasTheEmail = $email === null ? null : User::query()->whereRaw('lower(work_email) = ?', [$email])->first();
 
         if ($hasTheEmail !== null) {
             throw ProcessRefused::thatWorkEmailIsTaken($email, $hasTheEmail->name);
@@ -230,7 +231,9 @@ final class NewEmployee
 
         $company = $case->tenant;
 
-        DB::afterCommit(fn () => $this->sendTheirPasswordLink($person, $company));
+        if ($email !== null) {
+            DB::afterCommit(fn () => $this->sendTheirPasswordLink($person, $company));
+        }
 
         return $person;
     }

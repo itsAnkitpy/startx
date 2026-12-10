@@ -172,6 +172,50 @@ it('refuses a second person signing in with an address somebody here already use
     });
 });
 
+it('adds somebody who never signs in with no work email and no password, and lists them so', function () {
+    TenantContext::run($this->meridian, function () {
+        // Two packing helpers (module 10.2, P1). Neither empty address is held against the
+        // other by the one-address rule, however it was typed.
+        foreach (['Ramesh' => null, 'Suresh' => '   '] as $first => $typed) {
+            Livewire::actingAs(whoIsOnMeridiansPayroll('chandni'))->test(CreateUser::class)
+                ->assertFormFieldHidden('password')
+                ->fillForm(['first_name' => $first, 'last_name' => 'Kumar', 'work_email' => $typed])
+                ->call('create')
+                ->assertHasNoFormErrors();
+        }
+
+        $helpers = User::query()->where('last_name', 'Kumar')->orderBy('first_name')->get();
+
+        expect($helpers->pluck('first_name')->all())->toBe(['Ramesh', 'Suresh'])
+            ->and($helpers->pluck('work_email')->all())->toBe([null, null])
+            ->and($helpers->every(fn (User $helper): bool => filled($helper->password)))->toBeTrue();
+
+        // Never "Can sign in" beside them, on the list, under its filter or on their page.
+        Livewire::actingAs(whoIsOnMeridiansPayroll('chandni'))->test(ListUsers::class)
+            ->assertTableColumnFormattedStateSet('active', 'Does not sign in', $helpers[0])
+            ->assertTableColumnFormattedStateSet('active', 'Can sign in', whoIsOnMeridiansPayroll('rakesh'))
+            ->filterTable('sign_in', 'never')
+            ->assertCanSeeTableRecords($helpers)
+            ->assertCanNotSeeTableRecords([whoIsOnMeridiansPayroll('rakesh')])
+            ->filterTable('sign_in', 'yes')
+            ->assertCanNotSeeTableRecords($helpers);
+
+        Livewire::actingAs(whoIsOnMeridiansPayroll('chandni'))->test(EditUser::class, ['record' => $helpers[0]->getKey()])
+            ->assertFormFieldHidden('password')
+            ->assertSee('No work email, so they never sign in. Turn this off when they leave.');
+    });
+});
+
+it('still asks a password of somebody given a work email', function () {
+    TenantContext::run($this->meridian, function () {
+        Livewire::actingAs(whoIsOnMeridiansPayroll('chandni'))->test(CreateUser::class)
+            ->fillForm(['first_name' => 'Sunita', 'work_email' => 'sunita@meridian.test'])
+            ->assertFormFieldVisible('password')
+            ->call('create')
+            ->assertHasFormErrors(['password' => 'required']);
+    });
+});
+
 it('shuts the screen to somebody holding no role at all', function () {
     TenantContext::run($this->meridian, function () {
         $this->actingAs(whoIsOnMeridiansPayroll('rakesh'));
@@ -238,8 +282,27 @@ it('keeps the sign-in switch off the form for somebody who may not switch an acc
             ->assertOk()
             ->assertFormFieldDoesNotExist('active');
 
+        // Nor by emptying his work email, which stops him signing in as surely (module 10.2).
+        Livewire::actingAs($keepsDetails)->test(EditUser::class, ['record' => $deepak->getKey()])
+            ->fillForm(['work_email' => ''])
+            ->call('save')
+            ->assertHasFormErrors(['work_email' => 'required']);
+
+        expect($deepak->fresh()->work_email)->toBe('deepak@meridian.test');
+
         Livewire::actingAs(whoIsOnMeridiansPayroll('chandni'))->test(EditUser::class, ['record' => $deepak->getKey()])
             ->assertFormFieldExists('active');
+
+        // With no work email there is no password box either, so no empty "Signing in" box
+        // (module 10.2). Emptied by somebody who may switch him off.
+        Livewire::actingAs(whoIsOnMeridiansPayroll('chandni'))->test(EditUser::class, ['record' => $deepak->getKey()])
+            ->fillForm(['work_email' => ''])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        Livewire::actingAs($keepsDetails)->test(EditUser::class, ['record' => $deepak->getKey()])
+            ->assertOk()
+            ->assertDontSee('Signing in');
     });
 });
 

@@ -206,6 +206,33 @@ it('creates her account only from her joining date, with the code from the patte
     });
 });
 
+it('creates her with no sign-in and no password link when the work email is left empty', function () {
+    TenantContext::run($this->meridian, function () {
+        $joining = now()->addDays(10)->format('Y-m-d');
+        ashaIsAppointed($joining);
+        itAndAdminAreReady();
+        $id = ashasOnboarding()->getKey();
+        $this->travelTo(CarbonImmutable::parse($joining.' 09:00', $this->meridian->timezone));
+
+        // Asha joins the packing floor and never signs in (module 10.2, P1).
+        Livewire::actingAs(whoMayHire('priya'))->test(MyQueue::class)
+            ->set("answers.{$id}.11.work_email", '')
+            ->call('decide', $id, 11, 'approved')
+            ->assertNotified("Asha Verma's account was created. No sign-in: no work email given.");
+
+        $asha = User::query()->where('personal_email', 'asha@personal.example')->sole();
+        $sent = Mail::mailer()->getSymfonyTransport()->messages()
+            ->map(fn ($message) => $message->getOriginalMessage()->getSubject());
+
+        expect($asha->work_email)->toBeNull()
+            ->and(ashasOnboarding()->state)->toBe(ProcessCase::Closed)
+            ->and((new CaseHistory)->changesSinceItOpened(ashasOnboarding())[0])
+            ->toContain('Account created for Asha Verma')
+            ->toEndWith('No sign-in: no work email given.')
+            ->and($sent->filter(fn (string $subject): bool => str_contains($subject, 'set your password'))->all())->toBe([]);
+    });
+});
+
 it('gives the code after the highest on the company\'s pattern, padded to its digits', function () {
     TenantContext::run($this->meridian, function () {
         $settings = app(Settings::class);

@@ -432,6 +432,20 @@ it('says nothing about a message it has no words for, and lets the case open any
     });
 });
 
+it('writes nothing to somebody with no address at all, rather than failing and trying again', function () {
+    TenantContext::run($this->meridian, function () {
+        // A helper who never signs in and gave no personal email (module 10.2).
+        $rohit = whoIsOnMeridiansStaff('rohit');
+        $rohit->update(['work_email' => null, 'personal_email' => null]);
+
+        $case = (new CaseEngine)->open(theExitMeridianRuns(), $rohit, whoIsOnMeridiansStaff('chandni'));
+
+        expect($case->fresh()->opened_at)->not->toBeNull()
+            ->and(whatActuallyLeft())->toBe([])
+            ->and(NotificationDelivery::query()->where('case_id', $case->getKey())->count())->toBe(0);
+    });
+});
+
 it('cuts a subject line the facts have made too long, and records it as it was cut', function () {
     TenantContext::run($this->meridian, function () {
         // Within the 255 a client may type, and longer than that once the links are in.

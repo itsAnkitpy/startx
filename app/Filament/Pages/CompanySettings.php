@@ -145,13 +145,15 @@ class CompanySettings extends Page
             'money' => TextInput::make($declaration->key)->integer()->prefix('₹'),
             'integer' => TextInput::make($declaration->key)->integer(),
             'text' => TextInput::make($declaration->key),
-            // Somebody working here, by name. One switched off since being chosen is no
-            // longer offered, so saving asks for somebody else rather than keeping them.
+            // Somebody who can sign in, by name: the only person switch is the stand-in, who
+            // has to pick steps up. One switched off or left with no work email since being
+            // chosen is no longer offered, so saving asks for somebody else rather than
+            // keeping them (module 10.2, P2).
             'person' => Select::make($declaration->key)
-                ->options(fn (): array => User::query()->where('active', true)->orderBy('first_name')->get()
+                ->options(fn (): array => User::query()->where('active', true)->whereNotNull('work_email')->orderBy('first_name')->get()
                     ->mapWithKeys(fn (User $person): array => [$person->getKey() => $person->name])->all())
                 ->searchable()
-                ->validationMessages(['in' => 'That person no longer works here. Choose somebody else, or clear the box.']),
+                ->validationMessages(['in' => 'That person can no longer sign in. Choose somebody else, or clear the box.']),
         };
 
         return $control

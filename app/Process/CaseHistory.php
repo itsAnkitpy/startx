@@ -283,6 +283,11 @@ class CaseHistory
             return null;
         }
 
+        // Nothing to switch off for somebody with no work email (module 10.2, P1).
+        if ($case->subject->work_email === null) {
+            return 'Does not sign in';
+        }
+
         $lastDay = $case->statutory_from->format('j F Y');
         $wentOff = $case->events->last(fn (CaseEvent $event): bool => $event->type === CaseEngine::SignInSwitchedOffEvent);
         $wentOffAfter = $wentOff === null ? null : (string) (((array) $wentOff->payload)['last_working_day'] ?? '');
@@ -335,7 +340,9 @@ class CaseHistory
                     return 'Account created for '.$said['name'].', employee code '.$said['employee_code'].', by '
                         .($event->actor?->name ?? 'somebody').' on '
                         .$event->created_at->timezone(FilamentTimezone::get())->format('j F Y')
-                        .'. A link to set their password went to '.$said['work_email'].'.';
+                        .(($said['work_email'] ?? null) === null
+                            ? '. No sign-in: no work email given.'
+                            : '. A link to set their password went to '.$said['work_email'].'.');
                 }
 
                 if ($event->type === CaseEngine::SignInSwitchedOffEvent) {
