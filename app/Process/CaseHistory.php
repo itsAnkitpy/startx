@@ -490,11 +490,15 @@ class CaseHistory
             // the leaver confirming their own handover has no login and answers through a
             // link. Saying it was "picked up" put the case on their desk, when in truth
             // nothing has happened since the link was sent.
-            $filledInBy = ((array) $row->external_assignee)['filled_in_by'] ?? null;
+            // One sent on WhatsApp says only that WhatsApp was opened to send it (module 10.2, P5).
+            $held = (array) $row->external_assignee;
+            $filledInBy = $held['filled_in_by'] ?? null;
+            $sentOnWhatsAppBy = $held['sent_on_whatsapp_by'] ?? null;
 
             return match (true) {
                 $row->assignee_id !== null => "Picked up by {$who}, not yet answered.",
                 $filledInBy !== null => "Opened by {$filledInBy} to fill in with {$who}. Not answered yet.",
+                $sentOnWhatsAppBy !== null => "{$sentOnWhatsAppBy} opened WhatsApp to send it to {$who} at {$held['phone']}. Not answered yet.",
                 default => "Sent to {$who} to answer through a link. Not answered yet.",
             };
         }
@@ -626,7 +630,8 @@ class CaseHistory
      * has ever read it, so an approval Priya gave on Rakesh's behalf has read on this page
      * as an approval Priya gave — which is the record a tribunal would be handed. The
      * queue card says it before she answers; this is the same fact read back a year later.
-     * An answer given at HR's desk names who opened it there (module 10.2, P4).
+     * An answer given at HR's desk names who opened it there (module 10.2, P4), and one through a
+     * link sent on WhatsApp who sent it (step 4, D3).
      *
      * @param  array<string, mixed>  $said  One line of the trail, as the engine wrote it.
      */
@@ -634,10 +639,12 @@ class CaseHistory
     {
         $away = (string) (((array) ($said['covering_for'] ?? []))['name'] ?? '');
         $filledInBy = (string) (((array) ($said['answered_by'] ?? []))['filled_in_by'] ?? '');
+        $sentOnWhatsAppBy = (string) (((array) ($said['answered_by'] ?? []))['sent_on_whatsapp_by'] ?? '');
 
         return match (true) {
             $away !== '' => ", on {$away}'s behalf while covering for them",
             $filledInBy !== '' => ", filled in with {$filledInBy}",
+            $sentOnWhatsAppBy !== '' => ", through a link {$sentOnWhatsAppBy} sent on WhatsApp",
             default => '',
         };
     }

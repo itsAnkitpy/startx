@@ -614,14 +614,14 @@ class ProcessRefused extends RuntimeException
     }
 
     /**
-     * The same, for somebody with no email to send a new link to, who answers at HR's desk
-     * (module 10.2, P4): HR opens it with them again.
+     * The same, for somebody with no email to send a new link to, who answers at HR's desk or
+     * through a link HR sent on WhatsApp (module 10.2, P4, step 4's D4): HR makes another.
      */
     public static function thatLinkNoLongerOpensAskHr(string $company): self
     {
         return new self(
             'This link does not open anything any more. Links last a couple of days and stop '
-            ."working once the answer has been given. Ask HR at {$company} to open it with you again."
+            ."working once the answer has been given. Ask HR at {$company} for a new one."
         );
     }
 
@@ -769,19 +769,20 @@ class ProcessRefused extends RuntimeException
     }
 
     /**
-     * A documents page opened at HR's desk that has stopped, for somebody with no personal
-     * email: no new link can be sent, so HR opens another (module 10.2, D2).
+     * A documents page opened at HR's desk or sent on WhatsApp that has stopped, for somebody
+     * with no personal email: no new link can be emailed, so HR makes another (module 10.2, D2,
+     * step 4's D4).
      */
     public static function thatDocumentsLinkNoLongerOpensAskHr(string $company): self
     {
         return new self(
             'This link does not open anything any more. Links last a couple of days and can be '
-            ."opened a few times. Ask HR at {$company} to open it with you again."
+            ."opened a few times. Ask HR at {$company} for a new one."
         );
     }
 
     /**
-     * "Go through their documents with them" pressed by somebody who may not fill in that case
+     * "Go through them with them" pressed by somebody who may not fill in that case
      * with them or may not open every document on the page, or with nothing waiting, or with a
      * personal email to send them to (module 10.2, D2).
      */
@@ -919,6 +920,15 @@ class ProcessRefused extends RuntimeException
     public static function notOneYouMayFillIn(string $step): self
     {
         return new self("[{$step}] is not waiting to be filled in with them by you.");
+    }
+
+    /**
+     * "Send on WhatsApp" pressed for somebody with no phone WhatsApp can open: none on record, or
+     * one with no country code we can read (module 10.2 step 4, D2).
+     */
+    public static function noNumberWhatsAppCanOpen(string $who): self
+    {
+        return new self("There is no phone recorded for {$who} that WhatsApp can open. It needs the country code, such as +91.");
     }
 
     /**

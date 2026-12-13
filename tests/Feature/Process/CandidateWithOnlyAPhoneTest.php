@@ -125,7 +125,7 @@ it('opens her page at HR desk, sends nothing, and the history names who opened i
 
     $this->get($address)
         ->assertOk()
-        ->assertSee('ask HR to open it with you again');
+        ->assertSee('ask HR at Meridian Logistics for a new one.');
 
     TenantContext::run($this->meridian, function () use ($address) {
         Livewire::test(AnswerThroughALink::class, ['token' => theTokenOpenedAt($address)])
@@ -152,7 +152,7 @@ it('tells somebody whose page stopped working to ask HR, and offers no new link'
 
         $this->get($address)
             ->assertForbidden()
-            ->assertSee('Ask HR at Meridian Logistics to open it with you again.')
+            ->assertSee('Ask HR at Meridian Logistics for a new one.')
             ->assertDontSee('Send me a new link');
     });
 });

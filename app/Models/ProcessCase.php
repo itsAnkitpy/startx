@@ -360,6 +360,40 @@ class ProcessCase extends Model
         return $email === '' ? null : ['name' => (string) $name, 'email' => $email];
     }
 
+    /**
+     * Their phone as WhatsApp's click-to-chat address takes it, the full international number in
+     * digits, read where {@see self::whereToReachThem()} reads the email (module 10.2 step 4). One
+     * with "+" is used as written; one without is read as Indian at a company in India, as Google's
+     * libphonenumber reads a number against its default region (D2). Null when there is none we
+     * can read, so nothing opens a chat with a guess.
+     *
+     * ponytail: India's 91 only. Add a company country's calling code when a client outside India
+     * keeps numbers without "+".
+     */
+    public function whatsAppNumber(): ?string
+    {
+        $phone = trim((string) match (true) {
+            $this->subject instanceof User => $this->subject->personal_phone,
+            $this->template->subject_kind === 'candidate' => $this->answersSoFar()[self::PersonalPhone] ?? null,
+            default => null,
+        });
+
+        $digits = (string) preg_replace('/\D/', '', $phone);
+
+        if (str_starts_with($phone, '+')) {
+            return $digits === '' ? null : $digits;
+        }
+
+        $national = ltrim($digits, '0');
+
+        return match (true) {
+            strtoupper((string) $this->tenant->country) !== 'IN' => null,
+            strlen($national) === 10 => '91'.$national,
+            strlen($national) === 12 && str_starts_with($national, '91') => $national,
+            default => null,
+        };
+    }
+
     /** What has been done on this case. A step nobody has touched has no row here. */
     public function steps(): HasMany
     {

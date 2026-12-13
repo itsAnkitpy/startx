@@ -21,6 +21,7 @@ use App\Process\StepLink;
 use Carbon\CarbonImmutable;
 use Carbon\Exceptions\InvalidFormatException;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
@@ -30,6 +31,7 @@ use Filament\Resources\Pages\ViewRecord;
 use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Support\Enums\Width;
 use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Support\Arr;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
@@ -40,7 +42,7 @@ use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
  * it, override a clearance on hold, hand over their work, send the leaver a fresh link
  * to their documents, and issue them a document once it has closed. On an approved hiring
  * request, start an onboarding from it. For somebody with no email, open their own page or
- * their documents to go through with them at the desk (module 10.2).
+ * their documents to go through with them at the desk, or send either on WhatsApp (module 10.2).
  */
 class ViewCase extends ViewRecord
 {
@@ -60,7 +62,16 @@ class ViewCase extends ViewRecord
             $this->startOnboarding(),
             $this->chase(),
             $this->fillInWithThem(),
-            $this->goThroughTheirDocuments(),
+            $this->sendOnWhatsApp(),
+            // One button for both, so the case's title keeps its room on an exit (step 4's walk).
+            ActionGroup::make([
+                $this->goThroughTheirDocuments(),
+                $this->sendTheirDocumentsOnWhatsApp(),
+            ])
+                ->label('Their documents')
+                ->icon('heroicon-o-document-check')
+                ->dropdownWidth(Width::ExtraSmall)
+                ->button(),
             $this->sendAFreshLink(),
             $this->issueADocument(),
             $this->changeLastWorkingDay(),
@@ -606,14 +617,15 @@ class ViewCase extends ViewRecord
                 $case->unsetRelation('messagesSent');
 
                 // With no personal email nothing went: the issuer is told here, and nobody is
-                // emailed (module 10.2, D3). Pointed at the button only when they have it.
+                // emailed (module 10.2, D3). Pointed at the button only when they have it, and
+                // told that any link already out, one sent on WhatsApp included, has stopped (step 4).
                 $case->whereToReachThem() === null
                     ? Notification::make()
                         ->success()
                         ->title('The '.strtolower($issued->name()).' was issued to '.$case->subject?->name)
                         ->body((new DocumentLinks)->mayGoThroughWithThem($case, auth()->user())
-                            ? 'They have no personal email: go through it with them using "Go through their documents with them" above.'
-                            : 'They have no personal email, and you may not open all their documents: ask somebody who may to go through them at the desk.')
+                            ? 'They have no personal email: go through it with them from "Their documents" above. Any earlier link to their documents has stopped.'
+                            : 'They have no personal email, and you may not open all their documents: ask somebody who may to go through them at the desk. Any earlier link to their documents has stopped.')
                         ->send()
                     : Notification::make()
                         ->success()
@@ -781,7 +793,7 @@ class ViewCase extends ViewRecord
     private function goThroughTheirDocuments(): Action
     {
         return Action::make('goThroughTheirDocuments')
-            ->label('Go through their documents with them')
+            ->label('Go through them with them')
             ->icon('heroicon-o-document-check')
             ->visible(fn (): bool => auth()->user() instanceof User && (new DocumentLinks)->mayGoThroughWithThem($this->theCase(), auth()->user()))
             ->action(function (Action $action): void {
@@ -815,6 +827,86 @@ class ViewCase extends ViewRecord
                     ])
                     ->send();
             });
+    }
+
+    /**
+     * Send the step "Fill in with them" opens to their phone instead, written into WhatsApp on this
+     * person's own device (module 10.2, P5), for whoever may press that and only with a number
+     * WhatsApp can open. Made on the press; WhatsApp opens from the notice, in a new tab.
+     */
+    private function sendOnWhatsApp(): Action
+    {
+        return Action::make('sendOnWhatsApp')
+            ->label('Send on WhatsApp')
+            ->icon('heroicon-o-chat-bubble-left-ellipsis')
+            ->visible(fn (): bool => $this->stepToFillInWithThem() !== null && $this->theCase()->whatsAppNumber() !== null)
+            ->action(function (Action $action): void {
+                $case = $this->theCase();
+
+                try {
+                    $opensWhatsApp = (new StepLink)->sendOnWhatsApp($case, (int) $this->stepToFillInWithThem()?->step->sequence, auth()->user());
+                } catch (ProcessRefused $refused) {
+                    Notification::make()->danger()->title('Their link was not made')->body($refused->getMessage())->send();
+
+                    $action->halt();
+
+                    return;
+                }
+
+                $case->refresh();
+                $this->whatsAppIsReady($case, $opensWhatsApp);
+            });
+    }
+
+    /**
+     * Send the documents page "Go through them with them" opens to their phone
+     * instead, written into WhatsApp on this person's own device (module 10.2 step 4, D1), for
+     * whoever may press that and only with a number WhatsApp can open.
+     */
+    private function sendTheirDocumentsOnWhatsApp(): Action
+    {
+        return Action::make('sendTheirDocumentsOnWhatsApp')
+            ->label('Send them on WhatsApp')
+            ->icon('heroicon-o-chat-bubble-left-ellipsis')
+            ->visible(fn (): bool => auth()->user() instanceof User
+                && $this->theCase()->whatsAppNumber() !== null
+                && (new DocumentLinks)->mayGoThroughWithThem($this->theCase(), auth()->user()))
+            ->action(function (Action $action): void {
+                $case = $this->theCase();
+
+                try {
+                    $opensWhatsApp = (new DocumentLinks)->sendOnWhatsApp($case, auth()->user());
+                } catch (ProcessRefused $refused) {
+                    Notification::make()->danger()->title('Their link was not made')->body($refused->getMessage())->send();
+
+                    $action->halt();
+
+                    return;
+                }
+
+                $this->whatsAppIsReady($case, $opensWhatsApp);
+            });
+    }
+
+    /**
+     * The notice WhatsApp opens from, naming the number in full so a wrong one is seen before it
+     * is sent (step 4, D2). Nothing has gone yet: HR presses send in WhatsApp.
+     */
+    private function whatsAppIsReady(ProcessCase $case, string $opensWhatsApp): void
+    {
+        Notification::make()
+            ->success()
+            ->persistent()
+            ->title('A link for '.$case->personName().' is ready to send')
+            ->body('WhatsApp opens with the message to +'.$case->whatsAppNumber().' written in. Check the number, then press send there. '
+                .'The link works for the next '.StepLink::LastsHours.' hours, and this page names you as having opened WhatsApp to send it.')
+            ->actions([
+                Action::make('openWhatsApp')
+                    ->label('Open WhatsApp')
+                    ->button()
+                    ->url($opensWhatsApp, shouldOpenInNewTab: true),
+            ])
+            ->send();
     }
 
     /**

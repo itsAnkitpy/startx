@@ -132,7 +132,7 @@ it('tells whoever issued the letters, in the queue, to go through them with the 
 
         Livewire::actingAs(vertexsOwn('meera'))->test(MyQueue::class)
             ->call('decide', nehasExitAtVertex()->getKey(), 8, 'approved')
-            ->assertNotified("Neha Deshpande's letters were issued. They have no personal email: go through their documents with them from the case page.");
+            ->assertNotified("Neha Deshpande's letters were issued. They have no personal email: go through their documents with them from the case page. Any earlier link to their documents has stopped.");
     });
 });
 
@@ -171,7 +171,7 @@ it('opens their documents at HR desk, sends nothing, and records each answer as 
     $this->get($address)
         ->assertOk()
         ->assertSee('Settlement statement')
-        ->assertSee('ask HR to open it with you again');
+        ->assertSee("ask HR at {$vertex->name} for a new one.");
 
     $this->post($address.'/'.$letter->getKey(), ['answer' => 'received'])->assertOk();
 
@@ -206,12 +206,12 @@ it('tells somebody whose documents page stopped working to ask HR, and sends no 
 
     $this->get($address)
         ->assertForbidden()
-        ->assertSee("Ask HR at {$vertex->name} to open it with you again.")
+        ->assertSee("Ask HR at {$vertex->name} for a new one.")
         ->assertDontSee('Send me a new link');
 
     $this->post($address.'/again')
         ->assertForbidden()
-        ->assertSee("Ask HR at {$vertex->name} to open it with you again.");
+        ->assertSee("Ask HR at {$vertex->name} for a new one.");
 
     TenantContext::run($vertex, function () {
         expect(DocumentLink::query()->count())->toBe(1);
@@ -262,7 +262,10 @@ it('issues a document after the exit closes with no personal email, and says to 
         Livewire::actingAs(vertexsOwn('meera'))->test(ViewCase::class, ['record' => nehasExitAtVertex()->getKey()])
             ->callAction('issueADocument', data: ['kind' => IssuedDocument::RelievingLetter])
             ->assertHasNoActionErrors()
-            ->assertNotified('The relieving letter was issued to Neha Deshpande');
+            ->assertNotified(Notification::make()
+                ->success()
+                ->title('The relieving letter was issued to Neha Deshpande')
+                ->body('They have no personal email: go through it with them from "Their documents" above. Any earlier link to their documents has stopped.'));
 
         expect(IssuedDocument::query()->where('case_id', nehasExitAtVertex()->getKey())->where('kind', IssuedDocument::RelievingLetter)->count())->toBe(2)
             ->and(DocumentLink::query()->exists())->toBeFalse();
@@ -284,7 +287,7 @@ it('tells somebody who may issue a document but not open all of them to ask some
             ->assertNotified(Notification::make()
                 ->success()
                 ->title('The relieving letter was issued to Neha Deshpande')
-                ->body('They have no personal email, and you may not open all their documents: ask somebody who may to go through them at the desk.'));
+                ->body('They have no personal email, and you may not open all their documents: ask somebody who may to go through them at the desk. Any earlier link to their documents has stopped.'));
     });
 });
 
@@ -396,7 +399,7 @@ it('creates the account of a candidate with only a phone, and their equipment re
         Livewire::actingAs(whoMayHire('priya'))->test(MyQueue::class)
             ->set("answers.{$id}.11.work_email", 'asha@meridian.test')
             ->call('decide', $id, 11, 'approved')
-            ->assertNotified("Asha Verma's account was created. A link to set their password went to their work email. They have no personal email: go through their documents with them from the case page.");
+            ->assertNotified("Asha Verma's account was created. A link to set their password went to their work email. They have no personal email: go through their documents with them from the case page. Any earlier link to their documents has stopped.");
 
         expect(IssuedDocument::query()->where('case_id', $id)->where('kind', IssuedDocument::EquipmentReceipt)->exists())->toBeTrue()
             ->and(DocumentLink::query()->exists())->toBeFalse();

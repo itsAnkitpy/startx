@@ -800,11 +800,12 @@ final class CaseEngine
                 'answered_at' => now(),
             ])->save();
 
-            // Filled in at HR's desk, it names who opened it there (module 10.2, P4).
+            // Filled in at HR's desk, it names who opened it there (module 10.2, P4); sent on
+            // WhatsApp, who sent it and to which number (step 4, D3).
             $answeredBy = [
                 'name' => $answered['name'] ?? null,
                 'email' => $answered['email'] ?? null,
-                ...(isset($answered['filled_in_by']) ? ['filled_in_by' => $answered['filled_in_by']] : []),
+                ...array_intersect_key($answered, array_flip(['filled_in_by', 'sent_on_whatsapp_by', 'phone'])),
             ];
 
             $this->record($link->case, 'step_acted', null, array_filter([
@@ -1642,7 +1643,7 @@ final class CaseEngine
      * is now worthless.
      *
      * @param  User|null  $by  whoever sent it back, or nobody where a link declined a document
-     * @param  array{name: string|null, email: string|null, filled_in_by?: string}|array{}  $answeredBy  whoever declined it through their link
+     * @param  array{name: string|null, email: string|null, filled_in_by?: string, sent_on_whatsapp_by?: string, phone?: string}|array{}  $answeredBy  whoever declined it through their link
      */
     private function reopen(ProcessCase $case, ProcessStep $target, ?User $by, array $answeredBy = []): void
     {

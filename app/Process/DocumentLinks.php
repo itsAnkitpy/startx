@@ -15,6 +15,7 @@ use App\Notifications\TemplateCatalogue;
 use App\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
 use finfo;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -74,11 +75,12 @@ final class DocumentLinks
      *
      * @param  User|null  $by  whoever pressed the button on the exit's page, where a person sent it
      * @param  IssuedDocument|null  $naming  the one document the email names, where one was just issued; else every one
-     * @param  User|null  $filledInBy  whoever is opening it on their own screen, with the person at the desk ({@see self::goThroughWithThem()})
+     * @param  User|null  $handedOverBy  whoever is opening it on their own screen, with the person at the desk ({@see self::goThroughWithThem()}), or sending it on WhatsApp
+     * @param  string|null  $onWhatsAppTo  the number it is sent to on WhatsApp, by $handedOverBy ({@see self::sendOnWhatsApp()})
      */
-    public function send(ProcessCase $case, ?User $by = null, ?IssuedDocument $naming = null, ?User $filledInBy = null): ?string
+    public function send(ProcessCase $case, ?User $by = null, ?IssuedDocument $naming = null, ?User $handedOverBy = null, ?string $onWhatsAppTo = null): ?string
     {
-        return DB::transaction(function () use ($case, $by, $naming, $filledInBy): ?string {
+        return DB::transaction(function () use ($case, $by, $naming, $handedOverBy, $onWhatsAppTo): ?string {
             // The exit's own row first, as every write on it takes, so two presses in the same
             // second cannot both leave a live link.
             $locked = ProcessCase::query()->whereKey($case->getKey())->lockForUpdate()->first();
@@ -98,11 +100,17 @@ final class DocumentLinks
 
             $reach = $case->whereToReachThem();
 
-            if ($reach === null && $filledInBy === null) {
+            if ($reach === null && $handedOverBy === null) {
                 return null;
             }
 
-            $address = $filledInBy === null ? $reach['email'] : null;
+            // Sent on WhatsApp, the number is where it went, and its sender is kept where whoever
+            // opened it at the desk is: no new column (module 10.2 step 4).
+            $address = match (true) {
+                $handedOverBy === null => $reach['email'],
+                $onWhatsAppTo === null => null,
+                default => '+'.$onWhatsAppTo,
+            };
 
             $token = Str::random(48);
 
@@ -110,7 +118,7 @@ final class DocumentLinks
                 'case_id' => $case->getKey(),
                 'token' => hash('sha256', $token),
                 'sent_to' => $address,
-                'filled_in_by' => $filledInBy?->getKey(),
+                'filled_in_by' => $handedOverBy?->getKey(),
                 'expires_at' => now()->addHours(StepLink::LastsHours),
             ]);
 
@@ -119,39 +127,31 @@ final class DocumentLinks
             $documents = $naming === null ? $case->documentsOnTheirLink()->get() : collect([$naming]);
 
             // Where it went is in full, as for a step's link: the record a tribunal reads. One
-            // opened at HR's desk names whoever opened it, as the actor as well.
+            // opened at HR's desk names whoever opened it, as the actor as well, and one sent on
+            // WhatsApp whoever opened WhatsApp to send it, never that it arrived (P5).
             CaseEvent::create([
                 'case_id' => $case->getKey(),
-                'actor_id' => ($by ?? $filledInBy)?->getKey(),
+                'actor_id' => ($by ?? $handedOverBy)?->getKey(),
                 'type' => self::SentEvent,
                 'payload' => array_filter([
                     'documents' => $documents->pluck('kind')->all(),
                     'sent_to' => $address,
-                    'filled_in_by' => $filledInBy?->name,
+                    ($onWhatsAppTo === null ? 'filled_in_by' : 'sent_on_whatsapp_by') => $handedOverBy?->name,
                 ], fn (mixed $value): bool => $value !== null),
             ]);
 
             $opensAt = $case->tenant->addressFor('/documents/'.$token);
 
-            if ($filledInBy !== null) {
+            if ($handedOverBy !== null) {
                 return $opensAt;
             }
-            $company = $case->tenant->name;
-            $statement = $documents->contains('kind', IssuedDocument::SettlementStatement);
 
             (new Sender)->sendOurOwnWords(
                 $case,
                 TemplateCatalogue::LinkToTheirDocuments,
                 $case->subject ?? $reach,
-                $company.' — your documents',
-                $reach['name'].",\n\n"
-                    .$company.' has issued your '
-                    .$documents->map(fn (IssuedDocument $document): string => strtolower($document->name()))->join(', ', ' and ')
-                    .". Open this link to read, download and answer each one:\n\n"
-                    .$opensAt."\n\n"
-                    .($statement ? "You can accept the settlement statement, or refuse it and say why.\n\n" : '')
-                    .'The link works for the next '.StepLink::LastsHours.' hours and can be opened '
-                    .StepLink::Opens." times. If it stops working, it will offer you a new one.\n",
+                $case->tenant->name.' — your documents',
+                self::invitation($case, $reach['name'], $documents, $opensAt, 'it will offer you a new one'),
                 null,
                 $by,
             );
@@ -171,7 +171,53 @@ final class DocumentLinks
             throw ProcessRefused::notDocumentsYouMayGoThrough($case->personName() ?? 'the person this case is about');
         }
 
-        return (string) $this->send($case, filledInBy: $by);
+        return (string) $this->send($case, handedOverBy: $by);
+    }
+
+    /**
+     * Make a link to their documents and hand back WhatsApp's click-to-chat address with it
+     * written into a message to their phone, for HR to send from their own device (module 10.2,
+     * P5, step 4's D1). The product sends nothing. Pressed by whoever may go through them at the
+     * desk, since the link lands in the presser's own WhatsApp, and stopping any live link, as
+     * pressing that does.
+     */
+    public function sendOnWhatsApp(ProcessCase $case, User $by): string
+    {
+        $about = $case->personName() ?? 'the person this case is about';
+
+        if (! $this->mayGoThroughWithThem($case, $by)) {
+            throw ProcessRefused::notDocumentsYouMayGoThrough($about);
+        }
+
+        $number = $case->whatsAppNumber() ?? throw ProcessRefused::noNumberWhatsAppCanOpen($about);
+
+        $opensAt = (string) $this->send($case, handedOverBy: $by, onWhatsAppTo: $number);
+
+        // Naming only what still waits: a letter issued again sits beside the first, and both
+        // named would read as a mistake (step 4's walk).
+        $waiting = $case->documentsOnTheirLink()->get()->filter(fn (IssuedDocument $document): bool => $document->waitsOnTheirLink());
+
+        return StepLink::onWhatsApp($number, self::invitation(
+            $case, $about, $waiting, $opensAt, 'ask HR at '.$case->tenant->name.' for a new one',
+        ));
+    }
+
+    /**
+     * The words around a documents link, emailed or written into WhatsApp, ending with what to
+     * do once it stops working.
+     *
+     * @param  Collection<int, IssuedDocument>  $documents
+     */
+    private static function invitation(ProcessCase $case, string $name, Collection $documents, string $opensAt, string $once): string
+    {
+        return $name.",\n\n"
+            .$case->tenant->name.' has issued your '
+            .$documents->map(fn (IssuedDocument $document): string => strtolower($document->name()))->join(', ', ' and ')
+            .". Open this link to read, download and answer each one:\n\n"
+            .$opensAt."\n\n"
+            .($documents->contains('kind', IssuedDocument::SettlementStatement) ? "You can accept the settlement statement, or refuse it and say why.\n\n" : '')
+            .'The link works for the next '.StepLink::LastsHours.' hours and can be opened '
+            .StepLink::Opens.' times. If it stops working, '.$once.".\n";
     }
 
     /**
@@ -433,10 +479,15 @@ final class DocumentLinks
                     'issued_document_id' => $document->getKey(),
                     'answer' => $answer,
                     'reason' => $reason,
+                    // Opened at the desk, it names who with; sent on WhatsApp, the number and
+                    // who sent it, since they answered alone (module 10.2 step 4, D3).
                     'answered_by' => [
                         'name' => $about,
-                        'email' => $link->sent_to,
-                        ...($link->filledInBy === null ? [] : ['filled_in_by' => $link->filledInBy->name]),
+                        ...match (true) {
+                            $link->filledInBy === null => ['email' => $link->sent_to],
+                            $link->sent_to === null => ['email' => null, 'filled_in_by' => $link->filledInBy->name],
+                            default => ['phone' => $link->sent_to, 'sent_on_whatsapp_by' => $link->filledInBy->name],
+                        },
                     ],
                 ], fn (mixed $value): bool => $value !== null),
             ]);

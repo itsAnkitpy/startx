@@ -75,10 +75,11 @@
             @endforeach
         </div>
 
-        {{-- Somebody with no email answers at HR's desk, so a new link is HR's to open (module 10.2, P4). --}}
+        {{-- Somebody with no email answers at HR's desk or through a link HR sent on WhatsApp, so a new link is HR's to make (module 10.2, P4, step 4's D4). --}}
         <p class="sx-note">
             @if ($case->whereToReachThem() === null)
-                You can answer this once. If this page stops working, ask HR to open it with you again.
+                You can answer this once. The link works for {{ \App\Process\StepLink::LastsHours }} hours and can be opened
+                {{ \App\Process\StepLink::Opens }} times. If it stops working, ask HR at {{ $case->tenant->name }} for a new one.
             @else
                 You can answer this once. The link works for {{ \App\Process\StepLink::LastsHours }} hours from when it was
                 sent and can be opened {{ \App\Process\StepLink::Opens }} times; if it stops working it will offer you a new one.

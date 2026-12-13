@@ -880,11 +880,12 @@ class MyQueue extends Page implements HasTable
     /**
      * What issuing adds for somebody with no personal email (module 10.2, D3): to go through
      * them from the case page, or, for whoever may not open every one there, to ask somebody who may.
+     * Issuing stops any link already out, one sent on WhatsApp included, so it says so (step 4).
      */
     private function goThroughThemAtTheDesk(ProcessCase $case): string
     {
         return (new DocumentLinks)->mayGoThroughWithThem($case, $this->person())
-            ? ' They have no personal email: go through their documents with them from the case page.'
-            : ' They have no personal email, and you may not open all their documents: ask somebody who may to go through them at the desk.';
+            ? ' They have no personal email: go through their documents with them from the case page. Any earlier link to their documents has stopped.'
+            : ' They have no personal email, and you may not open all their documents: ask somebody who may to go through them at the desk. Any earlier link to their documents has stopped.';
     }
 }

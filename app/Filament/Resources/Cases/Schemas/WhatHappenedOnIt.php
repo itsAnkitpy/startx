@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Cases\Schemas;
 
 use App\Models\CaseEvent;
+use App\Models\DocumentLink;
 use App\Models\IssuedDocument;
 use App\Models\NotificationDelivery;
 use App\Models\ProcessCase;
@@ -12,6 +13,7 @@ use App\Models\User;
 use App\Notifications\TemplateCatalogue;
 use App\Process\CaseHistory;
 use App\Process\DocumentLinks;
+use App\Process\StepLink;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\RepeatableEntry\TableColumn;
 use Filament\Infolists\Components\TextEntry;
@@ -299,8 +301,8 @@ class WhatHappenedOnIt
                                 TextEntry::make('answer')
                                     ->hiddenLabel()
                                     ->state(fn (IssuedDocument $record): string => $record->answer === null
-                                        ? 'Waiting for '.$record->case->personName()
-                                        : $record->answerReads(FilamentTimezone::get()).self::filledInWith($record).($record->reason === null ? '' : '. Why: '.$record->reason))
+                                        ? 'Waiting for '.$record->case->personName().self::outOnWhatsApp($record->case)
+                                        : $record->answerReads(FilamentTimezone::get()).self::handedOverBy($record).($record->reason === null ? '' : '. Why: '.$record->reason))
                                     ->color(fn (IssuedDocument $record): string => match ($record->answer) {
                                         null => 'gray',
                                         'refused', 'declined' => 'danger',
@@ -406,17 +408,41 @@ class WhatHappenedOnIt
 
     /**
      * Who an answer was given with at HR's desk, for somebody with no personal email, as a step
-     * filled in with them says (module 10.2, D2): read off the answer's own line in the record.
+     * filled in with them says (module 10.2, D2), or who sent the link it came through on
+     * WhatsApp (step 4, D3): read off the answer's own line in the record.
      */
-    private static function filledInWith(IssuedDocument $document): string
+    private static function handedOverBy(IssuedDocument $document): string
     {
-        $with = data_get(CaseEvent::query()
+        $by = (array) data_get(CaseEvent::query()
             ->where('case_id', $document->case_id)
             ->where('type', DocumentLinks::AnsweredEvent)
             ->where('payload->issued_document_id', $document->getKey())
-            ->value('payload'), 'answered_by.filled_in_by');
+            ->value('payload'), 'answered_by');
 
-        return $with === null ? '' : ', filled in with '.$with;
+        return match (true) {
+            isset($by['filled_in_by']) => ', filled in with '.$by['filled_in_by'],
+            isset($by['sent_on_whatsapp_by']) => ', through a link '.$by['sent_on_whatsapp_by'].' sent on WhatsApp',
+            default => '',
+        };
+    }
+
+    /**
+     * The link out on WhatsApp while it still opens, as the history says it for a step (module
+     * 10.2 step 4, D3), so whoever reads the case sees one is out before pressing again stops it.
+     * Only that WhatsApp was opened to send it, never that it arrived (P5).
+     */
+    private static function outOnWhatsApp(ProcessCase $case): string
+    {
+        $link = $case->cancelled_at !== null ? null : DocumentLink::query()
+            ->where('case_id', $case->getKey())
+            ->whereNull('superseded_at')
+            ->whereNotNull('sent_to')
+            ->whereNotNull('filled_in_by')
+            ->where('expires_at', '>', now())
+            ->where('opens', '<', StepLink::Opens)
+            ->first();
+
+        return $link === null ? '' : '. '.$link->filledInBy?->name.' opened WhatsApp to send it to '.$link->sent_to;
     }
 
     /**

@@ -88,11 +88,12 @@ final class StepLink
      * two working links for one answer.
      *
      * @param  User|null  $chasedBy  whoever pressed the chase button on the case, where that is what sent it
-     * @param  User|null  $filledInBy  whoever is opening it on their own screen, with the person at the desk ({@see self::fillInWithThem()})
+     * @param  User|null  $handedOverBy  whoever is opening it on their own screen, with the person at the desk ({@see self::fillInWithThem()}), or sending it on WhatsApp
+     * @param  string|null  $onWhatsAppTo  the number it is sent to on WhatsApp, by $handedOverBy ({@see self::sendOnWhatsApp()})
      */
-    public function issue(ProcessCase $case, int $sequence, ?User $chasedBy = null, ?User $filledInBy = null): string
+    public function issue(ProcessCase $case, int $sequence, ?User $chasedBy = null, ?User $handedOverBy = null, ?string $onWhatsAppTo = null): string
     {
-        return DB::transaction(function () use ($case, $sequence, $chasedBy, $filledInBy): string {
+        return DB::transaction(function () use ($case, $sequence, $chasedBy, $handedOverBy, $onWhatsAppTo): string {
             // The case's own row for the rest of this, and its live rows read again
             // behind it — the same order every other write in the engine takes. Two
             // people pressing "send me a new link" in the same second would otherwise
@@ -112,10 +113,18 @@ final class StepLink
                 throw ProcessRefused::thatStepIsNotAnsweredByALink($step->name);
             }
 
-            $person = $filledInBy === null
+            $person = $handedOverBy === null
                 ? $this->whoAnswersIt($case, $step->name)
                 : ['name' => (string) $case->personName(), 'email' => null];
             $token = Str::random(48);
+
+            // Sent on WhatsApp, it names who sent it and the number, never "filled in with": they
+            // answer alone, on their own phone (module 10.2 step 4, D3).
+            $handedOver = match (true) {
+                $handedOverBy === null => [],
+                $onWhatsAppTo === null => ['filled_in_by' => $handedOverBy->name],
+                default => ['sent_on_whatsapp_by' => $handedOverBy->name, 'phone' => '+'.$onWhatsAppTo],
+            };
 
             $available->attempt?->forceFill(['superseded_at' => now()])->save();
 
@@ -128,7 +137,7 @@ final class StepLink
                     'token' => hash('sha256', $token),
                     'expires_at' => CarbonImmutable::now()->addHours(self::LastsHours)->toIso8601String(),
                     'opens' => 0,
-                    'filled_in_by' => $filledInBy?->name,
+                    ...$handedOver,
                 ], fn (mixed $value) => $value !== null),
             ]);
 
@@ -138,20 +147,21 @@ final class StepLink
             // answerable a year later and the link itself is gone by then. The address is
             // written in full: this is the record a tribunal reads, and a masked address
             // there proves nothing about who was asked. One opened at HR's desk has no
-            // address, and names whoever opened it, as the actor as well.
+            // address, and names whoever opened it, as the actor as well. One sent on WhatsApp
+            // names the number: that HR opened WhatsApp to send it, never that it arrived (P5).
             CaseEvent::create([
                 'case_id' => $case->getKey(),
-                'actor_id' => $filledInBy?->getKey(),
+                'actor_id' => $handedOverBy?->getKey(),
                 'type' => self::IssuedEvent,
                 'payload' => array_filter([
                     'step' => $step->name,
                     'sequence' => $sequence,
                     'sent_to' => $person['email'],
-                    'filled_in_by' => $filledInBy?->name,
+                    ...$handedOver,
                 ], fn (mixed $value) => $value !== null),
             ]);
 
-            if ($filledInBy !== null) {
+            if ($handedOverBy !== null) {
                 return $address;
             }
 
@@ -171,15 +181,7 @@ final class StepLink
                 TemplateCatalogue::LinkToAnswerAStep,
                 $case->subject ?? $person,
                 $case->tenant->name.' — '.$step->nameForTheirLink(),
-                $person['name'].",\n\n"
-                    .($step->answers() === null
-                        ? $case->tenant->name.' needs you to answer one step: '.$step->name.".\n\n"
-                        : $case->tenant->name.' has sent you your '.strtolower(IssuedDocument::nameOf($step->answers()))
-                            .(in_array('sent_back', (array) $step->allowed_outcomes, true) ? ' to accept or decline' : ' to accept')
-                            .".\n\n")
-                    .$address."\n\n"
-                    .'The link works for the next '.self::LastsHours.' hours and can be opened '
-                    .self::Opens." times. If it stops working, it will offer you a new one.\n",
+                $this->invitation($case, $step, $person['name'], $address, 'it will offer you a new one'),
                 $sequence,
                 $chasedBy,
             );
@@ -202,7 +204,37 @@ final class StepLink
             throw ProcessRefused::notOneYouMayFillIn($step?->name ?? 'that step');
         }
 
-        return $this->issue($case, $sequence, filledInBy: $by);
+        return $this->issue($case, $sequence, handedOverBy: $by);
+    }
+
+    /**
+     * Make a link for this step and hand back WhatsApp's click-to-chat address with it written
+     * into a message to their phone, for HR to send from their own device (module 10.2, P5). The
+     * product sends nothing. Pressed by whoever may fill it in with them at the desk, since the
+     * link lands in the presser's own WhatsApp (step 2's security review), and replacing any
+     * live link, as pressing that does.
+     */
+    public function sendOnWhatsApp(ProcessCase $case, int $sequence, User $by): string
+    {
+        $step = $case->template->steps->firstWhere('sequence', $sequence);
+
+        if ($step === null || ! $this->mayFillIn($case, $step, $by)) {
+            throw ProcessRefused::notOneYouMayFillIn($step?->name ?? 'that step');
+        }
+
+        $number = $case->whatsAppNumber() ?? throw ProcessRefused::noNumberWhatsAppCanOpen((string) $case->personName());
+
+        $address = $this->issue($case, $sequence, handedOverBy: $by, onWhatsAppTo: $number);
+
+        return self::onWhatsApp($number, $this->invitation(
+            $case, $step, (string) $case->personName(), $address, 'ask HR at '.$case->tenant->name.' for a new one',
+        ));
+    }
+
+    /** WhatsApp's click-to-chat address, with the message written in (finding 5). */
+    public static function onWhatsApp(string $number, string $message): string
+    {
+        return 'https://wa.me/'.$number.'?text='.rawurlencode($message);
     }
 
     /**
@@ -354,6 +386,23 @@ final class StepLink
             $step,
             $case->subject?->name ?? $case->candidateName() ?? 'the person this case is about',
         );
+    }
+
+    /**
+     * The words around a step's link, emailed or written into WhatsApp, ending with what to do
+     * once it stops working.
+     */
+    private function invitation(ProcessCase $case, ProcessStep $step, string $name, string $address, string $once): string
+    {
+        return $name.",\n\n"
+            .($step->answers() === null
+                ? $case->tenant->name.' needs you to answer one step: '.$step->name.".\n\n"
+                : $case->tenant->name.' has sent you your '.strtolower(IssuedDocument::nameOf($step->answers()))
+                    .(in_array('sent_back', (array) $step->allowed_outcomes, true) ? ' to accept or decline' : ' to accept')
+                    .".\n\n")
+            .$address."\n\n"
+            .'The link works for the next '.self::LastsHours.' hours and can be opened '
+            .self::Opens.' times. If it stops working, '.$once.".\n";
     }
 
     /** The client company's own address with the token on it. */

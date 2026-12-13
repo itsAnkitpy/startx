@@ -202,9 +202,11 @@
         @endforeach
 
         <p class="sx-note">
-            {{-- Somebody with no personal email goes through these at HR's desk, so a new page is HR's to open (module 10.2, D2). --}}
+            {{-- Somebody with no personal email goes through these at HR's desk or through a link HR sent on WhatsApp, so a new page is HR's to make (module 10.2, D2, step 4's D4). --}}
             @if ($case->whereToReachThem() === null)
-                Each document is answered once. If this page stops working, ask HR to open it with you again.
+                Each document is answered once. The link works for {{ $lastsHours }} hours and can be opened
+                {{ $opens }} times; opening a document or answering one does not use an open up.
+                If it stops working, ask HR at {{ $case->tenant->name }} for a new one.
             @else
                 Each document is answered once. The link works for {{ $lastsHours }} hours from when it
                 was sent and can be opened {{ $opens }} times; opening a document or answering one does
