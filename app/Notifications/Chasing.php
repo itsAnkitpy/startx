@@ -5,6 +5,7 @@ namespace App\Notifications;
 use App\Authorization\Permission;
 use App\Authorization\PermissionResolver;
 use App\Exceptions\ProcessRefused;
+use App\Models\DeadlineBreach;
 use App\Models\EmploymentRecord;
 use App\Models\NotificationDelivery;
 use App\Models\Office;
@@ -498,10 +499,7 @@ final class Chasing
         $owed = [];
 
         foreach ($open as $case) {
-            $passed = $case->statutory_due_at !== null
-                && CarbonImmutable::now($case->tenant->timezone)->toDateString() > $case->statutory_due_at->toDateString();
-
-            if (! $passed || in_array((int) $case->getKey(), $warned, true)) {
+            if (! $this->pastItsDeadline($case) || in_array((int) $case->getKey(), $warned, true)) {
                 continue;
             }
 
@@ -528,6 +526,61 @@ final class Chasing
         }
 
         return $owed;
+    }
+
+    /**
+     * One job for each open exit past its legal deadline for paying whose miss is not yet
+     * saved (module 13 step 2). The every-minute pass runs each in its own write.
+     *
+     * Once for each deadline: a miss already saved for the exit's current deadline is passed
+     * over. When the last working day moves, a miss already saved stays, and the new
+     * deadline is missed and saved on its own (Ankit, 13 December 2026). An exit already past
+     * its deadline when this first runs is saved on that pass.
+     *
+     * @return list<Closure(): bool>
+     */
+    public function missedDeadlinesToSave(): array
+    {
+        return ProcessCase::query()
+            ->whereNotNull('statutory_due_at')
+            ->whereNull('closed_at')
+            ->whereNull('cancelled_at')
+            ->whereNotExists(fn ($saved) => $saved->from('deadline_breaches')
+                ->whereColumn('deadline_breaches.case_id', 'cases.id')
+                ->whereColumn('deadline_breaches.due_at', 'cases.statutory_due_at'))
+            ->with('tenant')
+            ->get()
+            ->filter(fn (ProcessCase $exit): bool => $this->pastItsDeadline($exit))
+            ->map(fn (ProcessCase $exit): Closure => fn (): bool => $this->saveTheMiss($exit))
+            ->values()
+            ->all();
+    }
+
+    /**
+     * One row for each step still waiting, with whoever had picked it up, or one row with no
+     * step where nothing is waiting, so the exit still counts.
+     */
+    private function saveTheMiss(ProcessCase $exit): bool
+    {
+        $waiting = (new AvailableSteps)->for($exit);
+
+        foreach ($waiting->isEmpty() ? [null] : $waiting as $step) {
+            DeadlineBreach::query()->create([
+                'case_id' => $exit->getKey(),
+                'step_id' => $step?->step->getKey(),
+                'due_at' => $exit->statutory_due_at,
+                'holder_user_id' => $step?->isPickedUp() ? $step->attempt->assignee_id : null,
+            ]);
+        }
+
+        return true;
+    }
+
+    /** Past it once the company's own today is after the deadline's day, as the tab reads it. */
+    private function pastItsDeadline(ProcessCase $case): bool
+    {
+        return $case->statutory_due_at !== null
+            && CarbonImmutable::now($case->tenant->timezone)->toDateString() > $case->statutory_due_at->toDateString();
     }
 
     /**

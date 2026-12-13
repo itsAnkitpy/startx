@@ -17,12 +17,13 @@ Artisan::command('inspire', function () {
 /*
 | The one scheduled pass in the product (module 06). Every minute, for every client company:
 | switch off sign-in for everybody whose last working day has ended (module 07 step 5),
-| remind whoever holds a step that is part-way through its time, tell whoever is above it
-| once it has run out, warn when a case has passed the deadline the law sets, send each
-| daily summary whose hour has come, and try again each message the mail server refused.
+| save each exit that has missed its legal deadline for paying (module 13 step 2), remind
+| whoever holds a step that is part-way through its time, tell whoever is above it once it
+| has run out, warn when a case has passed the deadline the law sets, send each daily
+| summary whose hour has come, and try again each message the mail server refused.
 | Switching off goes first, so nothing is chased onto somebody who has just gone.
 |
-| Each message and each switch-off goes out in its own short write, so a slow mail server
+| Each message, each switch-off and each saved miss goes out in its own short write, so a slow mail server
 | holds up one message rather than a whole client's, and a failure cannot take the record of
 | the others with it. Each catches its own error, so one that keeps failing cannot hold up
 | the rest of its company every minute. One client company failing is reported and the rest
@@ -51,6 +52,10 @@ Artisan::command('steps:chase', function (): void {
                 ->filter(fn (Closure $switchOff) => $inItsOwnWrite($switchOff) === true)
                 ->count();
 
+            $missesSaved = collect(TenantContext::run($company, fn () => (new Chasing)->missedDeadlinesToSave()))
+                ->filter(fn (Closure $save) => $inItsOwnWrite($save) === true)
+                ->count();
+
             $owed = TenantContext::run($company, fn () => [
                 ...(new Chasing)->owed(),
                 ...(new DailySummary)->owed(),
@@ -63,12 +68,13 @@ Artisan::command('steps:chase', function (): void {
                 ->count();
 
             $this->line($company->name.': '.$sent.' of '.count($owed).' sent'
-                .($switchedOff > 0 ? ', sign-in switched off for '.$switchedOff : ''));
+                .($switchedOff > 0 ? ', sign-in switched off for '.$switchedOff : '')
+                .($missesSaved > 0 ? ', missed deadline saved for '.$missesSaved : ''));
         } catch (Throwable $failed) {
             report($failed);
             $this->error($company->name.': '.$failed->getMessage());
         }
     }
-})->purpose('Switch off sign-in once a last working day has ended, chase late steps, warn when a legal deadline has passed, send each daily summary at its hour, and try again each message the mail server refused')
+})->purpose('Switch off sign-in once a last working day has ended, save each missed legal deadline, chase late steps, warn when a legal deadline has passed, send each daily summary at its hour, and try again each message the mail server refused')
     ->everyMinute()
     ->withoutOverlapping(10);
