@@ -9,8 +9,10 @@ use App\Models\ProcessStep;
 use App\Models\ProcessTemplate;
 use App\Models\Succession;
 use App\Models\User;
+use App\Notifications\Chasing;
 use Carbon\CarbonImmutable;
 use Filament\Support\Facades\FilamentTimezone;
+use Illuminate\Support\Collection;
 
 /**
  * What actually happened on a case, in the words somebody reading it a year later needs.
@@ -72,9 +74,9 @@ class CaseHistory
     private array $versionIsFlawed = [];
 
     /**
-     * The steps that are somebody's turn right now, as case number to step numbers.
+     * The steps that are somebody's turn right now, by case.
      *
-     * @var array<int, list<int>>
+     * @var array<int, Collection<int, AvailableStep>>
      */
     private array $openNow = [];
 
@@ -152,6 +154,48 @@ class CaseHistory
                     'earlier' => $this->earlierPassesAt($case, $step, false),
                 ];
             })
+            ->all();
+    }
+
+    /**
+     * What an open case is waiting on, one line a step: the step, then what the case's own
+     * page says about it (module 13).
+     *
+     * A step nobody has opened gets the people it is waiting on instead of the page's
+     * "Waiting on somebody to answer it", because who is holding the exit up is the question
+     * the "Exits by deadline" tab exists to answer. They are the people its Chase reaches.
+     * A held step keeps the page's line, which carries who held it and why.
+     *
+     * ponytail: worked out a case at a time, a few reads per waiting step, on a page of
+     * open exits. Read the page's cases together through AvailableSteps::forAll() the day
+     * a client's tab is measured slow.
+     *
+     * @return list<string>
+     */
+    public function waitingOn(ProcessCase $case): array
+    {
+        $said = collect($this->stepByStep($case))->pluck('said', 'sequence');
+        $chasing = new Chasing;
+        $link = new StepLink;
+        $resolver = new AssigneeResolver;
+
+        return $this->waitingNow($case)
+            ->map(function (AvailableStep $waiting) use ($said, $chasing, $link, $resolver, $case): string {
+                $nobodyOpenedIt = $waiting->attempt === null && ! $link->waitsToBeFilledIn($case, $waiting->step);
+                // The leaver's own step names the leaver, as Chase does, whose link was never sent.
+                $names = match (true) {
+                    ! $nobodyOpenedIt => collect(),
+                    $resolver->isForSomebodyWithNoAccount($waiting->step) => collect([$case->personName()])->filter(),
+                    default => $chasing->holdersToday($waiting)->pluck('name'),
+                };
+
+                return $waiting->step->name.': '.match (true) {
+                    ! $nobodyOpenedIt => $said[$waiting->step->sequence],
+                    $names->isEmpty() => 'Not opened yet.',
+                    default => 'Not opened yet. Waiting on '.$names->join(', ', ' and ').'.',
+                };
+            })
+            ->values()
             ->all();
     }
 
@@ -389,14 +433,20 @@ class CaseHistory
     /** @return list<int> */
     private function openRightNow(ProcessCase $case): array
     {
+        return $this->waitingNow($case)
+            ->map(fn (AvailableStep $waiting): int => (int) $waiting->step->sequence)
+            ->values()
+            ->all();
+    }
+
+    /** @return Collection<int, AvailableStep> */
+    private function waitingNow(ProcessCase $case): Collection
+    {
         if ($case->state !== ProcessCase::Open) {
-            return [];
+            return collect();
         }
 
-        return $this->openNow[(int) $case->getKey()] ??= (new AvailableSteps)
-            ->for($case)
-            ->map(fn (AvailableStep $waiting): int => (int) $waiting->step->sequence)
-            ->all();
+        return $this->openNow[(int) $case->getKey()] ??= (new AvailableSteps)->for($case);
     }
 
     /**

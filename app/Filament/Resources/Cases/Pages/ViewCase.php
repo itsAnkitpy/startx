@@ -9,7 +9,6 @@ use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
 use App\Models\Succession;
 use App\Models\User;
-use App\Notifications\Chasing;
 use App\Process\AvailableStep;
 use App\Process\AvailableSteps;
 use App\Process\CaseEngine;
@@ -60,7 +59,7 @@ class ViewCase extends ViewRecord
     {
         return [
             $this->startOnboarding(),
-            $this->chase(),
+            CaseResource::chase(),
             $this->fillInWithThem(),
             $this->sendOnWhatsApp(),
             // One button for both, so the case's title keeps its room on an exit (step 4's walk).
@@ -669,69 +668,6 @@ class ViewCase extends ViewRecord
     }
 
     /**
-     * Chase whoever is holding a step up, by hand, with your name on it.
-     *
-     * Here rather than on a deadlines screen, because the case page is where somebody goes
-     * to look at a stuck case. Anybody who can open the case may press it — whoever raised
-     * it, and whoever holds a role over the person it is about — and nobody else can open
-     * it, so the whole company cannot use it to pester one department.
-     *
-     * It goes at once, whatever the day, to whoever holds the step today, and only once a
-     * day each. A step only a link can answer is chased with a fresh link. The second press
-     * is refused with a sentence rather than the button disappearing, so it says why.
-     */
-    private function chase(): Action
-    {
-        return Action::make('chase')
-            ->label('Chase')
-            ->icon('heroicon-o-bell-alert')
-            ->visible(fn (): bool => $this->whatCanBeChased() !== [])
-            ->modalHeading('Chase whoever is holding this up')
-            ->modalDescription('They are emailed straight away, with your name on it, and it shows below under what we sent. Somebody answering through a link is sent a fresh link instead. Each person can be chased about each step once a day.')
-            ->modalSubmitActionLabel('Chase them')
-            ->schema([
-                Select::make('sequence')
-                    ->label('Which step')
-                    ->options(fn (): array => $this->whatCanBeChased())
-                    ->default(fn (): ?int => count($this->whatCanBeChased()) === 1 ? array_key_first($this->whatCanBeChased()) : null)
-                    ->native(false)
-                    ->required()
-                    ->validationMessages([
-                        'required' => 'Choose which step to chase.',
-                    ]),
-            ])
-            ->action(function (array $data, Action $action): void {
-                /** @var ProcessCase $case */
-                $case = $this->getRecord();
-
-                // The list below reads what was sent off the copy of the case this page is
-                // holding, which was loaded before the chase existed — and a chase that did
-                // not go out shows there too.
-                $case->unsetRelation('messagesSent');
-
-                try {
-                    $chased = (new Chasing)->byHand($case, (int) $data['sequence'], auth()->user());
-                } catch (ProcessRefused $refused) {
-                    Notification::make()
-                        ->danger()
-                        ->title('Nobody was chased')
-                        ->body($refused->getMessage())
-                        ->send();
-
-                    $action->halt();
-
-                    return;
-                }
-
-                Notification::make()
-                    ->success()
-                    ->title('Chased '.collect($chased)->join(', ', ' and '))
-                    ->body('They have been emailed just now.')
-                    ->send();
-            });
-    }
-
-    /**
      * Open the own page of a candidate or leaver with no email to fill in with them at the desk
      * (module 10.2, P4), for whoever {@see StepLink::mayFillIn()} allows: the step's link, made on the press and sent
      * nowhere (D1). It opens from the notice, in a new tab, so this page stays where it is, and
@@ -927,41 +863,6 @@ class ViewCase extends ViewRecord
 
         return (new AvailableSteps)->for($case)
             ->first(fn (AvailableStep $waiting): bool => $links->mayFillIn($case, $waiting->step, $person));
-    }
-
-    /**
-     * Each step waiting on somebody this person could chase, named with who holds it.
-     *
-     * **Private, for the same reason as the sentence below:** a public method on a page is
-     * one the browser may call by name.
-     *
-     * @return array<int, string>
-     */
-    private function whatCanBeChased(): array
-    {
-        /** @var ProcessCase $case */
-        $case = $this->getRecord();
-        $person = auth()->user();
-
-        if (! $person instanceof User) {
-            return [];
-        }
-
-        // Asked by the button's visibility, its list and its default in one request; worked
-        // out once.
-        return once(function () use ($case, $person): array {
-            $chasing = new Chasing;
-
-            return (new AvailableSteps)->for($case)
-                ->mapWithKeys(function (AvailableStep $step) use ($chasing, $person): array {
-                    $names = $chasing->namesToChase($step, $person);
-
-                    return $names === []
-                        ? []
-                        : [(int) $step->step->sequence => $step->step->name.' — '.collect($names)->join(', ', ' and ')];
-                })
-                ->all();
-        });
     }
 
     /**

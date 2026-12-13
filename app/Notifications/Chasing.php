@@ -302,9 +302,12 @@ final class Chasing
      * because the queue still shows it to them alone. Hand it to their cover here and on
      * the queue together, if a client asks.
      *
+     * Also who the "Exits by deadline" tab names against a step nobody has opened (module
+     * 13), so the names on the row are the people its Chase reaches.
+     *
      * @return Collection<int, User>
      */
-    private function holdersToday(AvailableStep $step): Collection
+    public function holdersToday(AvailableStep $step): Collection
     {
         // A candidate's or leaver's own step filled in with them at HR's desk is told to and
         // reminded to whoever started the onboarding or raised the exit, while they can still
