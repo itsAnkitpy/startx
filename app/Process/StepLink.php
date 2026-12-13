@@ -11,6 +11,7 @@ use App\Models\ProcessStep;
 use App\Models\User;
 use App\Notifications\Sender;
 use App\Notifications\TemplateCatalogue;
+use App\Policies\ProcessCasePolicy;
 use App\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -192,8 +193,6 @@ final class StepLink
      * the person at the desk, when there is no email to send it to (module 10.2, P4). Nothing
      * is sent. Made at the press, because only a scrambled copy of any link is kept, so one
      * made earlier could never be opened (D1). Pressing again replaces it, as asking again does.
-     *
-     * ponytail: only a candidate yet. Step 3 widens it to a leaver with no personal email.
      */
     public function fillInWithThem(ProcessCase $case, int $sequence, User $by): string
     {
@@ -207,28 +206,31 @@ final class StepLink
     }
 
     /**
-     * Whether this person may open this step with the candidate at their desk, asked by the
-     * case page's button and by the press alike: a step waiting to be filled in, on an
-     * onboarding they may cancel. A step that answers a document shows it on its page, so it
-     * also needs the case page's own right to open that document: the offer carries the pay,
-     * which the request's raiser may not see (module 10.2 step 2, security review).
+     * Whether this person may open this step with the person at their desk, asked by the case
+     * page's button and by the press alike: a step waiting to be filled in, on a case they may
+     * fill in with them ({@see ProcessCasePolicy::fillInWithThem()}). A step that answers a
+     * document shows it on its page, so it also needs the case page's own right to open that
+     * document: the offer carries the pay, which the request's raiser may not see (module 10.2
+     * step 2, security review).
      */
     public function mayFillIn(ProcessCase $case, ProcessStep $step, User $by): bool
     {
         $kind = $step->answers();
 
         return $this->waitsToBeFilledIn($case, $step)
-            && (new Onboarding)->mayCancel($by, $case)
+            && $by->can('fillInWithThem', $case)
             && ($kind === null || $by->can(IssuedDocument::openedByOf($kind), $case));
     }
 
     /**
      * Whether this step, once it is somebody's turn, is filled in with the person at HR's desk
-     * rather than sent: a candidate's own step, and no email to send it to (module 10.2).
+     * rather than sent: their own step, a candidate's or a leaver's, and no email to send it to
+     * (module 10.2, step 2 and step 3's D1). Never on a case about nobody, which has nobody to
+     * sit with.
      */
     public function waitsToBeFilledIn(ProcessCase $case, ProcessStep $step): bool
     {
-        return $case->template->subject_kind === 'candidate'
+        return $case->template->subject_kind !== 'none'
             && $this->assignees->isForSomebodyWithNoAccount($step)
             && $case->whereToReachThem() === null;
     }

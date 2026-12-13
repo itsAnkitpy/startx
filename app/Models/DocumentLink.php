@@ -10,13 +10,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * One link sent to a leaver for the documents issued on her exit: one row per email sent
- * (P13). Only the token's hash is kept, so this row opens nothing if it leaks.
+ * (P13), or per page opened at HR's desk for somebody with no personal email, which went to no
+ * address and names whoever opened it (module 10.2, D2). Only the token's hash is kept, so this
+ * row opens nothing if it leaks.
  *
  * No factory: the only way a row should come to exist is a link being sent.
  *
  * @see DocumentLinks for the rules it is opened and answered by
  */
-#[Fillable(['case_id', 'token', 'sent_to', 'expires_at'])]
+#[Fillable(['case_id', 'token', 'sent_to', 'filled_in_by', 'expires_at'])]
 class DocumentLink extends Model
 {
     use BelongsToTenant;
@@ -38,5 +40,10 @@ class DocumentLink extends Model
     public function case(): BelongsTo
     {
         return $this->belongsTo(ProcessCase::class, 'case_id');
+    }
+
+    public function filledInBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'filled_in_by');
     }
 }

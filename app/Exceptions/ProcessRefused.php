@@ -641,19 +641,6 @@ class ProcessRefused extends RuntimeException
     }
 
     /**
-     * Letters issued to a leaver with no personal address on record (module 09 step 3), in
-     * the words of the refusal above where they apply: the letters reach a leaver only by a
-     * link to that address, and the work one ends with the account.
-     */
-    public static function thereIsNowhereToSendTheLetters(string $step, string $about): self
-    {
-        return new self(
-            "[{$step}] cannot be done: there is no personal email address recorded for {$about} "
-            .'to send the letters to.'
-        );
-    }
-
-    /**
      * Letters issued before the last working day. A relieving letter says the leaver is
      * relieved from that day, and issuing it closes the exit, after which the day cannot be
      * moved if they stay on longer (Ankit, 26 November 2026).
@@ -781,6 +768,28 @@ class ProcessRefused extends RuntimeException
         );
     }
 
+    /**
+     * A documents page opened at HR's desk that has stopped, for somebody with no personal
+     * email: no new link can be sent, so HR opens another (module 10.2, D2).
+     */
+    public static function thatDocumentsLinkNoLongerOpensAskHr(string $company): self
+    {
+        return new self(
+            'This link does not open anything any more. Links last a couple of days and can be '
+            ."opened a few times. Ask HR at {$company} to open it with you again."
+        );
+    }
+
+    /**
+     * "Go through their documents with them" pressed by somebody who may not fill in that case
+     * with them or may not open every document on the page, or with nothing waiting, or with a
+     * personal email to send them to (module 10.2, D2).
+     */
+    public static function notDocumentsYouMayGoThrough(string $about): self
+    {
+        return new self("{$about}'s documents are not waiting to be gone through with them by you.");
+    }
+
     /** An older link to a leaver's documents asking for a fresh one, as for a step's link. */
     public static function aNewerDocumentsLinkHasGoneOut(): self
     {
@@ -903,13 +912,13 @@ class ProcessRefused extends RuntimeException
     }
 
     /**
-     * "Fill in with them" pressed by somebody who may not cancel the onboarding or open the
-     * document the step shows, or on a step that is not a candidate's own, waiting, with no
+     * "Fill in with them" pressed by somebody who may not fill in that case with them or open
+     * the document the step shows, or on a step that is not the person's own, waiting, with no
      * email to send it to (module 10.2, P4).
      */
     public static function notOneYouMayFillIn(string $step): self
     {
-        return new self("[{$step}] is not waiting to be filled in with the candidate by you.");
+        return new self("[{$step}] is not waiting to be filled in with them by you.");
     }
 
     /**

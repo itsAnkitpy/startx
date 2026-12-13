@@ -539,7 +539,7 @@ final class CaseEngine
             $issuing = $outcome === 'approved' ? $step->issues() : [];
 
             if ($issuing !== []) {
-                $this->refuseUnlessTheLettersMayGo($case, $step);
+                $this->refuseUnlessTheLettersMayGo($case);
             }
 
             // The onboarding's last step (module 10 step 4), refused before its joining date on
@@ -629,11 +629,12 @@ final class CaseEngine
             if ($issuing !== []) {
                 $this->issueTheDocuments($case, $issuing, $by);
 
-                // Once they are saved, the leaver's link to answer them (step 4), to the
-                // personal address checked above. Not for an offer, which the candidate
-                // answers through the next step's own link (module 10 step 3, P6).
+                // Once they are saved, the leaver's link to answer them (step 4), to their
+                // personal address, or waiting on the case for HR's desk with none (module 10.2,
+                // D3). Not for an offer, which the candidate answers through the next step's own
+                // link (module 10 step 3, P6).
                 if (collect($issuing)->contains(IssuedDocument::answeredThroughTheirLink(...))) {
-                    DB::afterCommit(fn (): string => (new DocumentLinks)->send($case));
+                    DB::afterCommit(fn (): ?string => (new DocumentLinks)->send($case));
                 }
             }
 
@@ -645,21 +646,15 @@ final class CaseEngine
 
     /**
      * Whether an exit's letters may go now: from the last working day on the company's own
-     * calendar (Ankit, 26 November 2026), and only to a leaver with a personal address, the
-     * one their link goes to (step 4). An offer goes by no emailed link, so it needs no
-     * address: a candidate with only a phone answers it with HR (module 10.2, D6).
+     * calendar (Ankit, 26 November 2026). Somebody with no personal email goes through them at
+     * HR's desk (module 10.2, D3), as a candidate with only a phone answers their offer there.
      */
-    private function refuseUnlessTheLettersMayGo(ProcessCase $case, ProcessStep $step): void
+    private function refuseUnlessTheLettersMayGo(ProcessCase $case): void
     {
-        $about = $case->personName() ?? 'the person this case is about';
         $ahead = $case->lastWorkingDayStillAhead();
 
         if ($ahead !== null) {
-            throw ProcessRefused::notBeforeTheLastWorkingDay($about, $ahead->format('j F Y'));
-        }
-
-        if (collect($step->issues())->contains(IssuedDocument::answeredThroughTheirLink(...)) && $case->whereToReachThem() === null) {
-            throw ProcessRefused::thereIsNowhereToSendTheLetters($step->name, $about);
+            throw ProcessRefused::notBeforeTheLastWorkingDay($case->personName() ?? 'the person this case is about', $ahead->format('j F Y'));
         }
     }
 

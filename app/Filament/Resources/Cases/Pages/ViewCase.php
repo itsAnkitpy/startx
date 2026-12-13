@@ -39,7 +39,8 @@ use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
  * things that can be done to it from this screen: change its last working day, withdraw
  * it, override a clearance on hold, hand over their work, send the leaver a fresh link
  * to their documents, and issue them a document once it has closed. On an approved hiring
- * request, start an onboarding from it.
+ * request, start an onboarding from it. For somebody with no email, open their own page or
+ * their documents to go through with them at the desk (module 10.2).
  */
 class ViewCase extends ViewRecord
 {
@@ -59,6 +60,7 @@ class ViewCase extends ViewRecord
             $this->startOnboarding(),
             $this->chase(),
             $this->fillInWithThem(),
+            $this->goThroughTheirDocuments(),
             $this->sendAFreshLink(),
             $this->issueADocument(),
             $this->changeLastWorkingDay(),
@@ -490,7 +492,9 @@ class ViewCase extends ViewRecord
         return Action::make('sendAFreshLink')
             ->label('Send a fresh link')
             ->icon('heroicon-o-envelope')
-            ->visible(fn (): bool => $this->documentsWaitingThatTheyMayOpen())
+            // With no personal email there is nowhere to send it: their documents are gone
+            // through at the desk instead (module 10.2, D2).
+            ->visible(fn (): bool => $this->documentsWaitingThatTheyMayOpen() && $this->theCase()->whereToReachThem() !== null)
             ->modalHeading(fn (): string => 'Send '.$this->theCase()->personName().' a fresh link to their documents')
             ->modalDescription('It goes to the personal email address on their record, and any link sent before stops working. Use it when the first email never arrived, for example because the address was wrong and has since been corrected. Once a day.')
             ->modalSubmitActionLabel('Send it')
@@ -541,7 +545,9 @@ class ViewCase extends ViewRecord
             ->modalDescription(fn (): string => 'For '.$this->leaver()?->name
                 .', employee code '.($this->theCase()->subjectEmploymentRecord?->employee_code ?? 'not recorded')
                 .'. Check it is the right person: a document once issued cannot be taken back. '
-                .'It goes to their personal email address straight away, with a fresh link that names only this document.')
+                .($this->theCase()->whereToReachThem() === null
+                    ? 'They have no personal email, so it waits on this page to be gone through with them at the desk.'
+                    : 'It goes to their personal email address straight away, with a fresh link that names only this document.'))
             ->modalSubmitActionLabel('Issue it')
             ->schema([
                 Select::make('kind')
@@ -599,11 +605,21 @@ class ViewCase extends ViewRecord
                 $case->unsetRelation('issuedDocuments');
                 $case->unsetRelation('messagesSent');
 
-                Notification::make()
-                    ->success()
-                    ->title('The '.strtolower($issued->name()).' is on its way to '.$case->subject?->name)
-                    ->body('A fresh link went to their personal email address. How it went shows below under what we sent.')
-                    ->send();
+                // With no personal email nothing went: the issuer is told here, and nobody is
+                // emailed (module 10.2, D3). Pointed at the button only when they have it.
+                $case->whereToReachThem() === null
+                    ? Notification::make()
+                        ->success()
+                        ->title('The '.strtolower($issued->name()).' was issued to '.$case->subject?->name)
+                        ->body((new DocumentLinks)->mayGoThroughWithThem($case, auth()->user())
+                            ? 'They have no personal email: go through it with them using "Go through their documents with them" above.'
+                            : 'They have no personal email, and you may not open all their documents: ask somebody who may to go through them at the desk.')
+                        ->send()
+                    : Notification::make()
+                        ->success()
+                        ->title('The '.strtolower($issued->name()).' is on its way to '.$case->subject?->name)
+                        ->body('A fresh link went to their personal email address. How it went shows below under what we sent.')
+                        ->send();
             });
     }
 
@@ -704,12 +720,12 @@ class ViewCase extends ViewRecord
     }
 
     /**
-     * Open a phone-only candidate's own page to fill in with them at the desk (module 10.2,
-     * P4), for whoever {@see StepLink::mayFillIn()} allows: the step's link, made on the press and sent
+     * Open the own page of a candidate or leaver with no email to fill in with them at the desk
+     * (module 10.2, P4), for whoever {@see StepLink::mayFillIn()} allows: the step's link, made on the press and sent
      * nowhere (D1). It opens from the notice, in a new tab, so this page stays where it is, and
      * the case's history names who opened it. The link asks again who may, on the press.
      *
-     * ponytail: the first such step waiting. A process with two of a candidate's own steps side
+     * ponytail: the first such step waiting. A process with two of the person's own steps side
      * by side offers the second once the first is answered.
      */
     private function fillInWithThem(): Action
@@ -756,7 +772,53 @@ class ViewCase extends ViewRecord
     }
 
     /**
-     * The step waiting to be filled in with the candidate at this person's desk, if they may.
+     * Open the documents page of somebody with no personal email to go through with them at the
+     * desk (module 10.2, D2), for whoever {@see DocumentLinks::mayGoThroughWithThem()} allows:
+     * every document on it one they may open. Made on the press and sent nowhere; it opens from
+     * the notice in a new tab, as "Fill in with them" does. Open or closed, as "Send a fresh
+     * link" is, since an exit closes as its letters are issued.
+     */
+    private function goThroughTheirDocuments(): Action
+    {
+        return Action::make('goThroughTheirDocuments')
+            ->label('Go through their documents with them')
+            ->icon('heroicon-o-document-check')
+            ->visible(fn (): bool => auth()->user() instanceof User && (new DocumentLinks)->mayGoThroughWithThem($this->theCase(), auth()->user()))
+            ->action(function (Action $action): void {
+                $case = $this->theCase();
+
+                try {
+                    $address = (new DocumentLinks)->goThroughWithThem($case, auth()->user());
+                } catch (ProcessRefused $refused) {
+                    Notification::make()
+                        ->danger()
+                        ->title('Their documents were not opened')
+                        ->body($refused->getMessage())
+                        ->send();
+
+                    $action->halt();
+
+                    return;
+                }
+
+                Notification::make()
+                    ->success()
+                    ->persistent()
+                    ->title($case->personName().'\'s documents are ready')
+                    ->body('Open them to go through each one with them. The page works for the next '
+                        .StepLink::LastsHours.' hours, and their answers are recorded as given with you.')
+                    ->actions([
+                        Action::make('openTheirDocuments')
+                            ->label('Open their documents')
+                            ->button()
+                            ->url($address, shouldOpenInNewTab: true),
+                    ])
+                    ->send();
+            });
+    }
+
+    /**
+     * The step waiting to be filled in with the person at this person's desk, if they may.
      *
      * Private, as the list below is: a public method on a page is one the browser may call.
      */

@@ -103,7 +103,7 @@
                                 </x-filament-forms::field-wrapper>
                             @endif
 
-                            <x-filament-forms::field-wrapper id="exit-personal-email" label="Personal email" :required="true" state-path="personalEmail">
+                            <x-filament-forms::field-wrapper id="exit-personal-email" label="Personal email" :required="$this->isTheirOwn()" state-path="personalEmail">
                                 <x-filament::input.wrapper :valid="! $errors->has('personalEmail')">
                                     <x-filament::input type="email" id="exit-personal-email" wire:model.live.blur="personalEmail" />
                                 </x-filament::input.wrapper>
@@ -114,6 +114,7 @@
                                         Every email to you about your exit is sent here. Check it is one you still use.
                                     @else
                                         Every email to them about their exit is sent here. Check it is one they still use.
+                                        Leave it empty if they have none: their steps and letters are then gone through with them at HR's desk.
                                     @endif
                                 </p>
                             </x-filament-forms::field-wrapper>

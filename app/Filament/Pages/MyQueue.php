@@ -8,6 +8,7 @@ use App\Filament\Resources\Cases\CaseResource;
 use App\Models\CaseEvent;
 use App\Models\CaseStep;
 use App\Models\EmployeeStatutoryId;
+use App\Models\EquipmentItem;
 use App\Models\FormField;
 use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
@@ -18,9 +19,11 @@ use App\Process\AvailableStep;
 use App\Process\AvailableSteps;
 use App\Process\CaseDocuments;
 use App\Process\CaseEngine;
+use App\Process\DocumentLinks;
 use App\Process\NewEmployee;
 use App\Process\StepForm;
 use BackedEnum;
+use Closure;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Tables\Columns\Layout\Stack;
@@ -706,16 +709,25 @@ class MyQueue extends Page implements HasTable
             $caseId,
             // Approving a letters step issues them for good, so it says that: an exit's
             // letters, or a candidate's offer letter (module 10 step 3). Creating the person
-            // says where their password link went (step 4).
-            match (true) {
+            // says where their password link went (step 4). Either says when what was issued
+            // waits to be gone through at the desk, for somebody with no personal email, since
+            // nobody is emailed about it (module 10.2, D3). Worded once it is recorded, since
+            // whether the presser may go through them asks what now waits.
+            fn (): string => match (true) {
                 $outcome === 'approved' && $waiting?->step->createsThePerson() => $waiting->case->personName()
                     ."'s account was created. ".(blank($this->answers[$caseId][$sequence][NewEmployee::WorkEmail] ?? null)
                         ? 'No sign-in: no work email given.'
-                        : 'A link to set their password went to their work email.'),
+                        : 'A link to set their password went to their work email.')
+                    .($waiting->case->whereToReachThem() === null && EquipmentItem::query()->where('set_aside_for', $caseId)->exists()
+                        ? $this->goThroughThemAtTheDesk($waiting->case)
+                        : ''),
                 $outcome === 'approved' && $waiting !== null && $waiting->step->issues() !== [] => $waiting->case->personName()."'s "
                     .(count($waiting->step->issues()) === 1
                         ? strtolower(IssuedDocument::nameOf($waiting->step->issues()[0])).' was issued.'
-                        : 'letters were issued.'),
+                        : 'letters were issued.')
+                    .($waiting->case->whereToReachThem() === null && collect($waiting->step->issues())->contains(IssuedDocument::answeredThroughTheirLink(...))
+                        ? $this->goThroughThemAtTheDesk($waiting->case)
+                        : ''),
                 default => 'Recorded.',
             },
         );
@@ -829,7 +841,7 @@ class MyQueue extends Page implements HasTable
      * Returns whether the act went through, so that a caller holding what somebody typed
      * knows whether it is safe to clear.
      */
-    private function run(callable $act, int $caseId, string $said): bool
+    private function run(callable $act, int $caseId, string|Closure $said): bool
     {
         // Scoped to the client company by the wall every query carries, so an id from
         // another company's case simply is not found.
@@ -844,7 +856,7 @@ class MyQueue extends Page implements HasTable
         try {
             $act(new CaseEngine, $case);
 
-            Notification::make()->success()->title($said)->send();
+            Notification::make()->success()->title(value($said))->send();
 
             return true;
         } catch (ProcessRefused $refused) {
@@ -863,5 +875,16 @@ class MyQueue extends Page implements HasTable
     private function person(): User
     {
         return auth()->user();
+    }
+
+    /**
+     * What issuing adds for somebody with no personal email (module 10.2, D3): to go through
+     * them from the case page, or, for whoever may not open every one there, to ask somebody who may.
+     */
+    private function goThroughThemAtTheDesk(ProcessCase $case): string
+    {
+        return (new DocumentLinks)->mayGoThroughWithThem($case, $this->person())
+            ? ' They have no personal email: go through their documents with them from the case page.'
+            : ' They have no personal email, and you may not open all their documents: ask somebody who may to go through them at the desk.';
     }
 }

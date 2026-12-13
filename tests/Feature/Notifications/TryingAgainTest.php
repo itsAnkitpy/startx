@@ -394,15 +394,14 @@ it('tells each person who raised a case in a daily summary given up on, once, sa
     });
 });
 
-it('shows a link with nowhere to go as could not be sent, tells whoever raised the case at once, and sends a fresh one from the chase button once the address is in', function () {
+it('waits for a leaver whose address went missing to be filled in at the desk, tells whoever raised it, and sends their link from the chase button once the address is in', function () {
     TenantContext::run($this->meridian, function () {
         $chandni = retryColleague('chandni');
         $deepak = retryColleague('deepak');
         $engine = new CaseEngine;
 
-        // His seeded exit is withdrawn and Chandni raises a fresh one, so the link goes out
-        // the moment Rakesh accepts it. The raise screen will not open an exit without a
-        // personal email; this is an address that went missing afterwards.
+        // His seeded exit is withdrawn and Chandni raises a fresh one, so his own step opens
+        // the moment Rakesh accepts it. His address goes missing afterwards.
         $engine->cancel(retryExitOf('deepak'), $chandni, 'Withdrew the resignation');
         $deepaks = $engine->open(
             ProcessTemplate::query()->where('key', 'exit')->where('status', ProcessTemplate::Published)->sole(),
@@ -416,32 +415,29 @@ it('shows a link with nowhere to go as could not be sent, tells whoever raised t
 
         $engine->decide($deepaks, 1, 'approved', retryColleague('rakesh'));
 
-        $link = NotificationDelivery::query()->where('case_id', $deepaks->getKey())
-            ->where('template_key', TemplateCatalogue::LinkToAnswerAStep)->sole();
+        $links = fn (): int => NotificationDelivery::query()->where('case_id', $deepaks->getKey())
+            ->where('template_key', TemplateCatalogue::LinkToAnswerAStep)->count();
 
-        expect($link->status)->toBe(NotificationDelivery::Undelivered)
-            ->and($link->recipient_address)->toBe('')
-            ->and((int) $link->recipient_user_id)->toBe((int) $deepak->getKey())
-            ->and($link->failure_reason)->toContain('no personal email address recorded for Deepak Iyer')
-            ->and(retryNoticesAbout($deepaks))->toHaveCount(1)
-            ->and(retryMailTo('chandni@meridian.test'))->toContain(retryNoticesAbout($deepaks)->sole()->body)
-            ->and(retryNoticesAbout($deepaks)->sole()->body)->toContain('We could not send "A link to answer one step" to Deepak Iyer (no address on record).');
+        // No link is tried and nothing is "could not be sent": his step waits to be filled in
+        // with him at HR's desk, and Chandni is told it is her turn (module 10.2 step 3, D1).
+        expect($links())->toBe(0)
+            ->and(retryNoticesAbout($deepaks))->toBeEmpty()
+            ->and(NotificationDelivery::query()->where('case_id', $deepaks->getKey())->where('step_sequence', 4)
+                ->where('template_key', TemplateCatalogue::StepAvailableHolder)->pluck('recipient_user_id')->map(fn ($id): int => (int) $id)->all())
+            ->toBe([(int) $chandni->getKey()]);
 
-        // Never tried again: nothing changes until somebody fills the address in. Only his:
-        // Anjali's seeded exit has waited on her link for days, so the pass sends her a fresh
-        // one (module 10 step 3, P9).
+        // Never tried while it waits. Only his: Anjali's seeded exit has waited on her link for
+        // days, so the pass sends her a fresh one (module 10 step 3, P9).
         retryPassAt('2026-11-16 09:05');
         retryPassAt('2026-11-16 09:35');
 
-        expect(NotificationDelivery::query()->where('case_id', $deepaks->getKey())
-            ->where('template_key', TemplateCatalogue::LinkToAnswerAStep)->count())->toBe(1)
-            ->and(retryNoticesAbout($deepaks))->toHaveCount(1);
+        expect($links())->toBe(0);
 
+        // Chasing could only email him, so his step is not offered (module 10.2, step 2's D4).
         Livewire::actingAs($chandni)->test(ViewCase::class, ['record' => $deepaks->getKey()])
-            ->assertSee('Deepak Iyer · no address on record')
-            ->assertSee('Could not be sent')
+            ->assertSee('Waiting to be filled in with Deepak Iyer, who has no personal email.')
             ->callAction('chase', ['sequence' => 4])
-            ->assertNotified('Nobody was chased');
+            ->assertHasActionErrors(['sequence']);
 
         $deepak->update(['personal_email' => 'deepak@personal.example']);
 

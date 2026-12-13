@@ -8,6 +8,7 @@ use App\Models\EmployeeStatutoryId;
 use App\Models\OrgUnit;
 use App\Models\ProcessCase;
 use App\Models\User;
+use App\Process\Onboarding;
 
 /**
  * Who may read a case, and who may settle a leaver's handover from it.
@@ -198,6 +199,37 @@ class ProcessCasePolicy
         return $this->permissions->allows(
             $user,
             Permission::IssueAfterClose,
+            $unit === null ? null : OrgUnit::query()->find($unit),
+        );
+    }
+
+    /**
+     * Opening a person's own page on this screen to fill in with them at the desk, when they
+     * have no email (module 10.2, P4): on an onboarding, whoever could have started it (step 2);
+     * on any other case about somebody, such as an exit, whoever could have raised it, which is
+     * whoever may change their record over the department the case pinned (step 3, D1). Whether
+     * anything waits, and whether they may open what that page shows, are asked where it opens.
+     * Never on a case about themselves: their answers would read as given with HR at the desk.
+     */
+    public function fillInWithThem(User $user, ProcessCase $case): bool
+    {
+        if ((int) $case->subject_user_id === (int) $user->getKey()) {
+            return false;
+        }
+
+        if ($case->template->key === Onboarding::Process) {
+            return (new Onboarding)->mayCancel($user, $case);
+        }
+
+        if ($case->subject_user_id === null) {
+            return false;
+        }
+
+        $unit = $case->subjectEmploymentRecord?->org_unit_id;
+
+        return $this->permissions->allows(
+            $user,
+            Permission::UpdatePerson,
             $unit === null ? null : OrgUnit::query()->find($unit),
         );
     }

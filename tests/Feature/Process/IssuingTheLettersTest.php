@@ -3,6 +3,7 @@
 use App\Exceptions\ProcessRefused;
 use App\Filament\Pages\MyQueue;
 use App\Filament\Resources\Cases\Pages\ViewCase;
+use App\Models\DocumentLink;
 use App\Models\IssuedDocument;
 use App\Models\LetterSetup;
 use App\Models\ProcessCase;
@@ -127,16 +128,17 @@ it('refuses the letters before Neha\'s last working day, and her card says when 
     });
 });
 
-it('refuses the letters to a leaver with no personal email, in the words the answer link uses', function () {
+it('issues the letters to a leaver with no personal email and sends them no link: they go through them at HR desk (module 10.2, D3)', function () {
     TenantContext::run($this->vertex, function () {
-        $exit = everyDepartmentClearsNeha();
+        everyDepartmentClearsNeha();
         vertexsOwn('neha')->forceFill(['personal_email' => null])->save();
         $this->travelTo(onNehasLastWorkingDay());
 
-        expect(fn () => (new CaseEngine)->decide(nehasExitAtVertex(), 8, 'approved', vertexsOwn('meera')))
-            ->toThrow(ProcessRefused::class, "[Issue the leaver's letters] cannot be done: there is no personal email address recorded for Neha Deshpande to send the letters to.")
-            ->and(IssuedDocument::query()->count())->toBe(0)
-            ->and(nehasExitAtVertex()->state)->toBe(ProcessCase::Open);
+        (new CaseEngine)->decide(nehasExitAtVertex(), 8, 'approved', vertexsOwn('meera'));
+
+        expect(IssuedDocument::query()->count())->toBe(3)
+            ->and(DocumentLink::query()->exists())->toBeFalse()
+            ->and(nehasExitAtVertex()->state)->toBe(ProcessCase::Closed);
     });
 });
 

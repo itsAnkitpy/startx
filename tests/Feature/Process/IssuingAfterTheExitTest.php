@@ -365,7 +365,7 @@ it('offers the button to nobody without the action, and to nobody on their own e
     });
 });
 
-it('refuses a certificate that is not a PDF by its bytes, the statement again, or a leaver with no personal email, storing nothing', function (string $kind, ?string $upload, ?string $email, string $refusal) {
+it('refuses a certificate that is not a PDF by its bytes, or the statement again, storing nothing', function (string $kind, ?string $upload, ?string $email, string $refusal) {
     $exit = nehasExitClosedAYearAgo();
 
     TenantContext::run($this->vertex, function () use ($exit, $kind, $upload, $email, $refusal) {
@@ -383,7 +383,6 @@ it('refuses a certificate that is not a PDF by its bytes, the statement again, o
     'a PDF larger than 20 MB' => [IssuedDocument::TaxCertificate, "%PDF-1.7\n".str_repeat('0', 20 * 1024 * 1024), 'neha@personal.example', 'needs to be the PDF payroll produced'],
     'nothing at all' => [IssuedDocument::TaxCertificate, '', 'neha@personal.example', 'needs to be the PDF payroll produced'],
     'the statement again' => [IssuedDocument::SettlementStatement, null, 'neha@personal.example', 'You cannot issue that document'],
-    'no personal email' => [IssuedDocument::TaxCertificate, null, null, 'There is no personal email address recorded for Neha Deshpande'],
 ]);
 
 it('refuses the certificate accepted, at the database', function () {

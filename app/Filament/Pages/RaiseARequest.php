@@ -467,7 +467,10 @@ class RaiseARequest extends Page
     }
 
     /**
-     * Open an exit, with the leaver's address confirmed in the same write.
+     * Open an exit, with the leaver's address confirmed in the same write. Raising somebody
+     * else's, it may be left empty for a leaver with none, who goes through their steps and
+     * letters at HR's desk; emptied, it is taken off their record, since the box confirms or
+     * corrects it. Raising your own, it is still required (module 10.2, D4).
      *
      * The address is saved with the case rather than before it, so an exit the engine
      * refuses — a second one for somebody whose exit is open — leaves their address as it
@@ -485,7 +488,7 @@ class RaiseARequest extends Page
             'leaverId' => ['required', Rule::in(array_keys($this->leavers()))],
             'lastWorkingDay' => ['required', 'date_format:Y-m-d'],
             'employmentEndedBy' => $theirOwn ? ['nullable'] : ['required', Rule::in(array_keys(ProcessCase::WaysEmploymentEnds))],
-            'personalEmail' => ['required', 'email', 'max:255'],
+            'personalEmail' => [$theirOwn ? 'required' : 'nullable', 'email', 'max:255'],
         ], [
             'leaverId.required' => 'Choose who is leaving.',
             'leaverId.in' => 'You cannot raise an exit for that person.',
@@ -503,7 +506,7 @@ class RaiseARequest extends Page
 
         try {
             $case = DB::transaction(function () use ($process, $leaver, $theirOwn): ProcessCase {
-                $leaver->update(['personal_email' => $this->personalEmail]);
+                $leaver->update(['personal_email' => $this->personalEmail === '' ? null : $this->personalEmail]);
 
                 return (new CaseEngine)->open(
                     $process,

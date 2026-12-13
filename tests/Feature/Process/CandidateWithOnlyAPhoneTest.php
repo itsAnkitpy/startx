@@ -90,7 +90,7 @@ it('starts one with only a phone, sends nothing, and the case says it waits to b
         // Nothing to her, no "not delivered" row, and nothing to Anjali, whose press it was.
         expect(ashasOnboarding()->steps()->where('sequence', 2)->exists())->toBeFalse()
             ->and(sentAboutAsha())->toBe([])
-            ->and(whatAshasStepSays(2))->toBe('Waiting to be filled in with Asha Verma, who has no email.');
+            ->and(whatAshasStepSays(2))->toBe('Waiting to be filled in with Asha Verma, who has no personal email.');
     });
 });
 
@@ -166,7 +166,7 @@ it('lets only whoever may cancel the onboarding fill it in, and only while there
 
         foreach (['rohit', 'deepak'] as $first) {
             expect(fn () => (new StepLink)->fillInWithThem(ashasOnboarding(), 2, whoMayHire($first)))
-                ->toThrow(ProcessRefused::class, '[Candidate checks their details] is not waiting to be filled in with the candidate by you.');
+                ->toThrow(ProcessRefused::class, '[Candidate checks their details] is not waiting to be filled in with them by you.');
         }
 
         // Nor a step that is not hers, nor any step once she has an email to send it to.
@@ -241,7 +241,7 @@ it('opens her offer at HR desk only for somebody the case page lets open it, sin
 
         expect(whoMayHire('anjali')->can('viewOffer', ashasOnboarding()))->toBeFalse()
             ->and(fn () => (new StepLink)->fillInWithThem(ashasOnboarding(), 7, whoMayHire('anjali')))
-            ->toThrow(ProcessRefused::class, 'is not waiting to be filled in with the candidate by you.');
+            ->toThrow(ProcessRefused::class, 'is not waiting to be filled in with them by you.');
 
         (new StepLink)->fillInWithThem(ashasOnboarding(), 7, whoMayHire('priya'));
     });

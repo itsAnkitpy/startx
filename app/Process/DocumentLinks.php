@@ -35,6 +35,10 @@ use Illuminate\Support\Str;
  * A document issued after the exit has closed (step 5) is issued here too, since what it
  * needs next is this link.
  *
+ * Somebody with no personal email gets no email and no link until HR presses "Go through their
+ * documents with them": the same page, made at the press, sent nowhere, and naming who opened
+ * it, so their answers read as given with that person (module 10.2 step 3, D2, D3).
+ *
  * ponytail: the link's email is retried in the words on its row, so a retry after a fresh
  * link has gone out carries the dead one, which offers a fresh one in turn.
  */
@@ -64,14 +68,17 @@ final class DocumentLinks
 
     /**
      * Send the leaver a fresh link to her documents, replacing any she holds, and hand back
-     * its address.
+     * its address. With no personal email, nothing is made or sent and nothing comes back:
+     * the documents wait on the case to be gone through at HR's desk (module 10.2, D3). Any
+     * link already out stops either way.
      *
      * @param  User|null  $by  whoever pressed the button on the exit's page, where a person sent it
      * @param  IssuedDocument|null  $naming  the one document the email names, where one was just issued; else every one
+     * @param  User|null  $filledInBy  whoever is opening it on their own screen, with the person at the desk ({@see self::goThroughWithThem()})
      */
-    public function send(ProcessCase $case, ?User $by = null, ?IssuedDocument $naming = null): string
+    public function send(ProcessCase $case, ?User $by = null, ?IssuedDocument $naming = null, ?User $filledInBy = null): ?string
     {
-        return DB::transaction(function () use ($case, $by, $naming): string {
+        return DB::transaction(function () use ($case, $by, $naming, $filledInBy): ?string {
             // The exit's own row first, as every write on it takes, so two presses in the same
             // second cannot both leave a live link.
             $locked = ProcessCase::query()->whereKey($case->getKey())->lockForUpdate()->first();
@@ -82,14 +89,20 @@ final class DocumentLinks
                 throw ProcessRefused::thatDocumentsLinkNoLongerOpens();
             }
 
-            $reach = $case->whereToReachThem()
-                ?? throw ProcessRefused::thereIsNowhereToSendTheirDocuments($case->personName() ?? 'the person this case is about');
-            $address = $reach['email'];
-
+            // Before anything else, so a link emailed to an address since removed never shows
+            // what is issued now.
             DocumentLink::query()
                 ->where('case_id', $case->getKey())
                 ->whereNull('superseded_at')
                 ->update(['superseded_at' => now()]);
+
+            $reach = $case->whereToReachThem();
+
+            if ($reach === null && $filledInBy === null) {
+                return null;
+            }
+
+            $address = $filledInBy === null ? $reach['email'] : null;
 
             $token = Str::random(48);
 
@@ -97,6 +110,7 @@ final class DocumentLinks
                 'case_id' => $case->getKey(),
                 'token' => hash('sha256', $token),
                 'sent_to' => $address,
+                'filled_in_by' => $filledInBy?->getKey(),
                 'expires_at' => now()->addHours(StepLink::LastsHours),
             ]);
 
@@ -104,18 +118,24 @@ final class DocumentLinks
             // onboarding leaves out the offers, answered on their own step (module 10 step 4).
             $documents = $naming === null ? $case->documentsOnTheirLink()->get() : collect([$naming]);
 
-            // Where it went is in full, as for a step's link: the record a tribunal reads.
+            // Where it went is in full, as for a step's link: the record a tribunal reads. One
+            // opened at HR's desk names whoever opened it, as the actor as well.
             CaseEvent::create([
                 'case_id' => $case->getKey(),
-                'actor_id' => $by?->getKey(),
+                'actor_id' => ($by ?? $filledInBy)?->getKey(),
                 'type' => self::SentEvent,
-                'payload' => [
+                'payload' => array_filter([
                     'documents' => $documents->pluck('kind')->all(),
                     'sent_to' => $address,
-                ],
+                    'filled_in_by' => $filledInBy?->name,
+                ], fn (mixed $value): bool => $value !== null),
             ]);
 
             $opensAt = $case->tenant->addressFor('/documents/'.$token);
+
+            if ($filledInBy !== null) {
+                return $opensAt;
+            }
             $company = $case->tenant->name;
             $statement = $documents->contains('kind', IssuedDocument::SettlementStatement);
 
@@ -141,6 +161,37 @@ final class DocumentLinks
     }
 
     /**
+     * Make a link to their documents and hand its address to HR to open on their own screen,
+     * with the person at the desk, when there is no personal email to send it to (module 10.2,
+     * D2). Nothing is sent. Pressing again replaces it, as a fresh link does.
+     */
+    public function goThroughWithThem(ProcessCase $case, User $by): string
+    {
+        if (! $this->mayGoThroughWithThem($case, $by)) {
+            throw ProcessRefused::notDocumentsYouMayGoThrough($case->personName() ?? 'the person this case is about');
+        }
+
+        return (string) $this->send($case, filledInBy: $by);
+    }
+
+    /**
+     * Whether this person may open their documents with them at the desk, asked by the case
+     * page's button and by the press alike: no personal email, a document still waiting, a case
+     * they may fill in with them, and every document the page shows one they may open on the
+     * case page, since whoever sits with them sees the lot (D2).
+     */
+    public function mayGoThroughWithThem(ProcessCase $case, User $by): bool
+    {
+        $documents = $case->documentsOnTheirLink()->get();
+
+        return $case->cancelled_at === null
+            && $case->whereToReachThem() === null
+            && $documents->contains(fn (IssuedDocument $document): bool => $document->waitsOnTheirLink())
+            && $by->can('fillInWithThem', $case)
+            && $documents->every(fn (IssuedDocument $document): bool => $by->can($document->openedBy(), $case));
+    }
+
+    /**
      * Send a fresh link from the exit's page, while a document waits for an answer: for a
      * leaver whose first email never arrived, such as to an address since corrected (P14).
      *
@@ -159,6 +210,10 @@ final class DocumentLinks
         // Only what the link answers: an offer waits on its own step (module 10 step 3).
         if (! $case->issuedDocuments()->get()->contains(fn (IssuedDocument $document): bool => $document->waitsOnTheirLink())) {
             throw ProcessRefused::everyDocumentIsAnswered($about);
+        }
+
+        if ($case->whereToReachThem() === null) {
+            throw ProcessRefused::thereIsNowhereToSendTheirDocuments($about);
         }
 
         // Laravel writes a time into a query exactly as it reads, so the client's midnight
@@ -203,11 +258,6 @@ final class DocumentLinks
             || $by->cannot('issueAfterClose', $case)
             || $by->cannot(IssuedDocument::openedByOf($kind), $case)) {
             throw ProcessRefused::notADocumentYouMayIssue($about);
-        }
-
-        // Before anything is stored, as at the letters step.
-        if ($case->whereToReachThem() === null) {
-            throw ProcessRefused::thereIsNowhereToSendTheirDocuments($about);
         }
 
         // Read from the bytes, never the name, as every file this product takes is.
@@ -271,15 +321,20 @@ final class DocumentLinks
     /**
      * Send another link for the same exit, to the address on the record, asked for by whoever
      * holds this one. Only the live link may ask, as for a step's link: an older copy asking
-     * again would replace the leaver's working link as often as it liked.
+     * again would replace the leaver's working link as often as it liked. With no address on
+     * the record, a new page is HR's to open at the desk (D2).
      */
-    public function sendAgain(DocumentLink $link): string
+    public function sendAgain(DocumentLink $link): void
     {
         if ($link->superseded_at !== null) {
             throw ProcessRefused::aNewerDocumentsLinkHasGoneOut();
         }
 
-        return $this->send($link->case);
+        if ($link->case->whereToReachThem() === null) {
+            throw ProcessRefused::thatDocumentsLinkNoLongerOpensAskHr($link->case->tenant->name);
+        }
+
+        $this->send($link->case);
     }
 
     /**
@@ -378,7 +433,11 @@ final class DocumentLinks
                     'issued_document_id' => $document->getKey(),
                     'answer' => $answer,
                     'reason' => $reason,
-                    'answered_by' => ['name' => $about, 'email' => $link->sent_to],
+                    'answered_by' => [
+                        'name' => $about,
+                        'email' => $link->sent_to,
+                        ...($link->filledInBy === null ? [] : ['filled_in_by' => $link->filledInBy->name]),
+                    ],
                 ], fn (mixed $value): bool => $value !== null),
             ]);
 

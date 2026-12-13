@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Cases\Schemas;
 
+use App\Models\CaseEvent;
 use App\Models\IssuedDocument;
 use App\Models\NotificationDelivery;
 use App\Models\ProcessCase;
@@ -10,6 +11,7 @@ use App\Models\Succession;
 use App\Models\User;
 use App\Notifications\TemplateCatalogue;
 use App\Process\CaseHistory;
+use App\Process\DocumentLinks;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\RepeatableEntry\TableColumn;
 use Filament\Infolists\Components\TextEntry;
@@ -298,7 +300,7 @@ class WhatHappenedOnIt
                                     ->hiddenLabel()
                                     ->state(fn (IssuedDocument $record): string => $record->answer === null
                                         ? 'Waiting for '.$record->case->personName()
-                                        : $record->answerReads(FilamentTimezone::get()).($record->reason === null ? '' : '. Why: '.$record->reason))
+                                        : $record->answerReads(FilamentTimezone::get()).self::filledInWith($record).($record->reason === null ? '' : '. Why: '.$record->reason))
                                     ->color(fn (IssuedDocument $record): string => match ($record->answer) {
                                         null => 'gray',
                                         'refused', 'declined' => 'danger',
@@ -400,6 +402,21 @@ class WhatHappenedOnIt
         return $case->issuedDocuments
             ->filter(fn (IssuedDocument $document): bool => $reader?->can($document->openedBy(), $case) ?? false)
             ->values()->all();
+    }
+
+    /**
+     * Who an answer was given with at HR's desk, for somebody with no personal email, as a step
+     * filled in with them says (module 10.2, D2): read off the answer's own line in the record.
+     */
+    private static function filledInWith(IssuedDocument $document): string
+    {
+        $with = data_get(CaseEvent::query()
+            ->where('case_id', $document->case_id)
+            ->where('type', DocumentLinks::AnsweredEvent)
+            ->where('payload->issued_document_id', $document->getKey())
+            ->value('payload'), 'answered_by.filled_in_by');
+
+        return $with === null ? '' : ', filled in with '.$with;
     }
 
     /**

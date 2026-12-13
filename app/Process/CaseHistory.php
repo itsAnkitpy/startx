@@ -433,9 +433,9 @@ class CaseHistory
         // case that had stalled.
         if ($running && in_array((int) $step->sequence, $open, true)) {
             return [
-                // A candidate with no email answers at HR's desk (module 10.2, P4).
+                // A candidate or leaver with no email answers at HR's desk (module 10.2, P4).
                 'said' => (new StepLink)->waitsToBeFilledIn($case, $step)
-                    ? 'Waiting to be filled in with '.$case->personName().', who has no email.'
+                    ? 'Waiting to be filled in with '.$case->personName().', who has no personal email.'
                     : 'Waiting on somebody to answer it.',
                 'tone' => 'later',
             ];
@@ -626,7 +626,7 @@ class CaseHistory
      * has ever read it, so an approval Priya gave on Rakesh's behalf has read on this page
      * as an approval Priya gave — which is the record a tribunal would be handed. The
      * queue card says it before she answers; this is the same fact read back a year later.
-     * An answer a candidate gave at HR's desk names who opened it there (module 10.2, P4).
+     * An answer given at HR's desk names who opened it there (module 10.2, P4).
      *
      * @param  array<string, mixed>  $said  One line of the trail, as the engine wrote it.
      */

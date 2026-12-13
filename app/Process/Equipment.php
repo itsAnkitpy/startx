@@ -109,7 +109,7 @@ final class Equipment
             $letter = new Letter;
             $receipt = $letter->issue($case, IssuedDocument::EquipmentReceipt, $letter->receiptPage($case, $assigned, LetterSetup::current()->around()), $by);
 
-            DB::afterCommit(fn (): string => (new DocumentLinks)->send($case, naming: $receipt));
+            DB::afterCommit(fn (): ?string => (new DocumentLinks)->send($case, naming: $receipt));
         }
 
         return $assigned;

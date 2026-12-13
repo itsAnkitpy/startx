@@ -33,7 +33,7 @@ class DocumentLinkController extends Controller
         try {
             $links->refuseUnlessItStillWorks($link, toOpenThePage: true);
         } catch (ProcessRefused $refused) {
-            return $this->refused($refused->getMessage(), $token);
+            return $this->stopped($link, $refused->getMessage(), $token);
         }
 
         $links->opened($link);
@@ -53,7 +53,7 @@ class DocumentLinkController extends Controller
         try {
             $links->refuseUnlessItStillWorks($link);
         } catch (ProcessRefused $refused) {
-            return $this->refused($refused->getMessage(), $token);
+            return $this->stopped($link, $refused->getMessage(), $token);
         }
 
         $issued = $this->onItsExit($link, $document);
@@ -98,7 +98,7 @@ class DocumentLinkController extends Controller
             try {
                 $links->refuseUnlessItStillWorks($link->refresh());
             } catch (ProcessRefused) {
-                return $this->refused($refused->getMessage(), $token);
+                return $this->stopped($link, $refused->getMessage(), $token);
             }
 
             return $this->thePage($token, $link, [
@@ -137,10 +137,14 @@ class DocumentLinkController extends Controller
         );
     }
 
-    /** A document of this link's own exit, or not found, so the address cannot reach another. */
+    /**
+     * A document the page shows, or not found, so the address cannot reach another: one on a
+     * different case, or one on this case the page leaves out, such as the offer, which staff
+     * opening it at the desk were never checked for (module 10.2 step 3, security review).
+     */
     private function onItsExit(DocumentLink $link, int $document): IssuedDocument
     {
-        return IssuedDocument::query()->where('case_id', $link->case_id)->whereKey($document)->firstOrFail();
+        return $link->case->documentsOnTheirLink()->whereKey($document)->firstOrFail();
     }
 
     /**
@@ -156,6 +160,18 @@ class DocumentLinkController extends Controller
             'opens' => StepLink::Opens,
             ...$also,
         ], $status);
+    }
+
+    /**
+     * A link that has stopped, offering a new one only where there is an address to send it to.
+     * Somebody with no personal email goes through their documents at HR's desk, so is told to
+     * ask HR (module 10.2, D2), as on a step's link.
+     */
+    private function stopped(DocumentLink $link, string $message, string $token): Response
+    {
+        return $link->case->whereToReachThem() === null
+            ? $this->refused(ProcessRefused::thatDocumentsLinkNoLongerOpensAskHr($link->case->tenant->name)->getMessage())
+            : $this->refused($message, $token);
     }
 
     private function refused(string $message, ?string $askAgainFor = null): Response
