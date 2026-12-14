@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Cases\Pages;
 use App\Exceptions\ProcessRefused;
 use App\Filament\Pages\StartOnboarding;
 use App\Filament\Resources\Cases\CaseResource;
+use App\Filament\Resources\Cases\Schemas\WhatHappenedOnIt;
 use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
 use App\Models\Succession;
@@ -34,6 +35,7 @@ use Filament\Support\Enums\Width;
 use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Support\Arr;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * One case, with the whole story of it underneath — and, on somebody's exit, the six
@@ -42,6 +44,7 @@ use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
  * to their documents, and issue them a document once it has closed. On an approved hiring
  * request, start an onboarding from it. For somebody with no email, open their own page or
  * their documents to go through with them at the desk, or send either on WhatsApp (module 10.2).
+ * On any case, download its history as a PDF (module 13).
  */
 class ViewCase extends ViewRecord
 {
@@ -78,7 +81,31 @@ class ViewCase extends ViewRecord
             $this->cancelOnboarding(),
             $this->overrideAHold(),
             $this->handOverTheirWork(),
+            $this->downloadAsPdf(),
         ];
+    }
+
+    /**
+     * The case's history as a PDF, for a dispute or an audit (module 13 step 3). Anybody who can
+     * open the page may download it, and it holds only what the page shows them.
+     */
+    private function downloadAsPdf(): Action
+    {
+        return Action::make('downloadAsPdf')
+            ->label('Download as PDF')
+            ->icon('heroicon-o-document-arrow-down')
+            ->color('gray')
+            ->action(function (): StreamedResponse {
+                $pdf = WhatHappenedOnIt::asPdf($this->theCase(), $this->getTitle());
+
+                return response()->streamDownload(
+                    function () use ($pdf): void {
+                        echo $pdf;
+                    },
+                    'case-'.$this->theCase()->number.'.pdf',
+                    ['Content-Type' => 'application/pdf'],
+                );
+            });
     }
 
     /**

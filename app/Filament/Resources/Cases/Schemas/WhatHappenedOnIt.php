@@ -14,6 +14,8 @@ use App\Notifications\TemplateCatalogue;
 use App\Process\CaseHistory;
 use App\Process\DocumentLinks;
 use App\Process\StepLink;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\CarbonImmutable;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\RepeatableEntry\TableColumn;
 use Filament\Infolists\Components\TextEntry;
@@ -128,15 +130,7 @@ class WhatHappenedOnIt
                             ->label('Warning')
                             ->badge()
                             ->color('danger')
-                            ->state(function (ProcessCase $record) use ($history): ?string {
-                                $missing = $history->stepsNobodyWasAskedFor($record);
-
-                                return match (true) {
-                                    $missing === 0 => null,
-                                    $missing === 1 => 'A step never happened',
-                                    default => $missing.' steps never happened',
-                                };
-                            })
+                            ->state(fn (ProcessCase $record): ?string => self::neverHappened($history, $record))
                             ->visible(fn (?string $state): bool => filled($state)),
 
                         // A moved last working day and a withdrawal happen to the case
@@ -219,20 +213,12 @@ class WhatHappenedOnIt
                 Section::make('Settlement')
                     ->columnSpanFull()
                     ->description('Every amount a clearance has claimed from the person leaving or owes them. The net of claims is what the departments raised, not what is paid: payroll applies the wages, the statutory deductions and the limit on what may be deducted.')
-                    // On every exit, and wherever money was filed: a figure is never hidden
-                    // because the case it is on has no last working day.
-                    ->visible(fn (ProcessCase $record): bool => ($record->statutory_from !== null || $record->settlementLines->isNotEmpty())
-                        && (auth()->user()?->can('viewSettlement', $record) ?? false))
+                    ->visible(fn (ProcessCase $record): bool => self::showsTheSettlement($record))
                     ->schema([
                         TextEntry::make('nothing_filed')
                             ->hiddenLabel()
                             ->color('gray')
-                            // Money filed and none of it counted can only be a send-back,
-                            // the one thing that takes an answer off the statement, while
-                            // the claim email below still says it was claimed.
-                            ->state(fn (ProcessCase $record): string => $record->settlementLines->isEmpty()
-                                ? 'No clearance has claimed or owed any money yet.'
-                                : 'Nothing counts yet. Money was filed, but the clearance was sent back, and only what it files when it is answered again will count.')
+                            ->state(fn (ProcessCase $record): string => self::nothingCounts($record))
                             ->visible(fn (ProcessCase $record): bool => SettlementLine::onTheStatementOf($record) === []),
 
                         self::amounts('claimed', SettlementLine::Recovery, 'Claimed from'),
@@ -255,11 +241,9 @@ class WhatHappenedOnIt
                             ->columns(3)
                             ->visible(fn (ProcessCase $record): bool => SettlementLine::onTheStatementOf($record) !== []),
 
-                        // Referenced, never worked out: computing it is payroll's statutory
-                        // surface, not ours. A plain date, so not given the reader's clock.
                         TextEntry::make('gratuity')
                             ->label('Gratuity')
-                            ->state(fn (ProcessCase $record): string => 'Due by '.$record->gratuity_due_at?->format('j F Y').'. Payroll works it out and pays it, so it is not in the net of claims.')
+                            ->state(fn (ProcessCase $record): string => self::gratuity($record))
                             ->visible(fn (ProcessCase $record): bool => $record->gratuity_due_at !== null),
                     ]),
 
@@ -300,9 +284,7 @@ class WhatHappenedOnIt
                                 // statement's answer reaches only whoever may see the money.
                                 TextEntry::make('answer')
                                     ->hiddenLabel()
-                                    ->state(fn (IssuedDocument $record): string => $record->answer === null
-                                        ? 'Waiting for '.$record->case->personName().self::outOnWhatsApp($record->case)
-                                        : $record->answerReads(FilamentTimezone::get()).self::handedOverBy($record).($record->reason === null ? '' : '. Why: '.$record->reason))
+                                    ->state(fn (IssuedDocument $record): string => self::whereItStands($record))
                                     ->color(fn (IssuedDocument $record): string => match ($record->answer) {
                                         null => 'gray',
                                         'refused', 'declined' => 'danger',
@@ -342,18 +324,9 @@ class WhatHappenedOnIt
                                     ->weight(FontWeight::Medium)
                                     ->state(fn (NotificationDelivery $record): string => $record->name()),
 
-                                // The address is always here and the name only sometimes,
-                                // which is the record doing its job: a message to somebody
-                                // with no account — a leaver answering through a link — has
-                                // an address to show and nobody to link it to, and the
-                                // address is what a tribunal reads either way.
-                                // A link that could not be sent for want of a personal
-                                // address has no address to show, and says so.
                                 TextEntry::make('recipient_address')
                                     ->hiddenLabel()
-                                    ->state(fn (NotificationDelivery $record): string => $record->recipient instanceof User
-                                        ? $record->recipient->name.' · '.($record->recipient_address !== '' ? $record->recipient_address : 'no address on record')
-                                        : $record->recipient_address.' (no account here)'),
+                                    ->state(fn (NotificationDelivery $record): string => self::sentTo($record)),
 
                                 TextEntry::make('why')
                                     ->hiddenLabel()
@@ -390,6 +363,133 @@ class WhatHappenedOnIt
                     ]),
 
             ]);
+    }
+
+    /**
+     * The page as a PDF, for a dispute or an audit (module 13 step 3): the same sections, read
+     * through the same helpers, so the file holds nothing the page hides from whoever downloads
+     * it, the money above all.
+     */
+    public static function asPdf(ProcessCase $case, string $title): string
+    {
+        $history = new CaseHistory;
+        $clock = FilamentTimezone::get();
+        $exit = $case->statutory_from !== null;
+        $onTheStatement = SettlementLine::onTheStatementOf($case);
+
+        return Pdf::loadHTML(view('case-history', [
+            'title' => $title,
+            'company' => $case->tenant->name,
+            'downloaded' => 'Downloaded by '.auth()->user()?->name.' on '.now()->timezone($clock)->format('j F Y, H:i')
+                .'. It shows the case as it stood then.',
+            'facts' => array_filter([
+                'Process' => $case->template->name,
+                'Version' => 'v'.$case->template->version,
+                'State' => $history->stateOf($case),
+                'Started' => $case->opened_at->timezone($clock)->format('j F Y'),
+                'Raised by' => $case->initiatedBy?->name ?? 'The system',
+                'Last working day' => $case->statutory_from?->format('j F Y'),
+                'Sign-in' => $history->signIn($case),
+                'How their employment ends' => $exit ? (ProcessCase::WaysEmploymentEnds[$case->employment_ended_by] ?? 'Not recorded') : null,
+                'Settlement due by' => $exit ? $case->statutory_due_at?->format('j F Y') : null,
+                'Gratuity due by' => $exit ? ($case->gratuity_due_at?->format('j F Y') ?? 'Not owed') : null,
+                'Warning' => self::neverHappened($history, $case),
+            ], filled(...)),
+            'changes' => $history->changesSinceItOpened($case),
+            'handover' => ($handover = $history->handoverSettled($case)) === null ? null
+                : [...$handover, 'on' => $handover['on'] === '' ? '' : CarbonImmutable::parse($handover['on'])->format('j F Y')],
+            'steps' => self::laidOut($history, $case),
+            'settlement' => ! self::showsTheSettlement($case) ? null : [
+                'person' => (string) $case->subject?->name,
+                'nothing' => $onTheStatement === [] ? self::nothingCounts($case) : null,
+                'claimed' => self::laidOutAmounts($case, SettlementLine::Recovery),
+                'owed' => self::laidOutAmounts($case, SettlementLine::Payable),
+                'claimedTotal' => SettlementLine::inRupees(SettlementLine::total($onTheStatement, SettlementLine::Recovery)),
+                'owedTotal' => SettlementLine::inRupees(SettlementLine::total($onTheStatement, SettlementLine::Payable)),
+                'net' => $onTheStatement === [] ? null : SettlementLine::netOfClaims($case),
+                'gratuity' => $case->gratuity_due_at === null ? null : self::gratuity($case),
+            ],
+            'issued' => array_map(fn (IssuedDocument $document): array => [
+                'name' => $document->name(),
+                'by' => (string) $document->issuedBy?->name,
+                'when' => $document->created_at->timezone($clock)->format('j F Y, H:i'),
+                'stands' => self::whereItStands($document),
+            ], self::issuedTheyMayOpen($case)),
+            'sent' => array_map(fn (NotificationDelivery $sent): array => [
+                'name' => $sent->name(),
+                'to' => self::sentTo($sent),
+                'why' => $sent->whyItWentOut(),
+                'when' => ($sent->sent_at ?? $sent->created_at)->timezone($clock)->format('j F Y, H:i'),
+                'how' => $sent->howItWent(),
+                'wrong' => (string) $sent->failure_reason,
+            ], self::sentTheyMaySee($case)),
+        ])->render())->output();
+    }
+
+    /** The warning at the top of a case that ended with a step nobody was ever asked for. */
+    private static function neverHappened(CaseHistory $history, ProcessCase $case): ?string
+    {
+        $missing = $history->stepsNobodyWasAskedFor($case);
+
+        return match (true) {
+            $missing === 0 => null,
+            $missing === 1 => 'A step never happened',
+            default => $missing.' steps never happened',
+        };
+    }
+
+    /**
+     * Whether the settlement shows, on the page and in its PDF: on every exit, and wherever
+     * money was filed, since a figure is never hidden because the case it is on has no last
+     * working day, but only to whoever may see the money on this exit.
+     */
+    private static function showsTheSettlement(ProcessCase $case): bool
+    {
+        return ($case->statutory_from !== null || $case->settlementLines->isNotEmpty())
+            && (auth()->user()?->can('viewSettlement', $case) ?? false);
+    }
+
+    /**
+     * Why the statement is empty. Money filed and none of it counted can only be a send-back,
+     * the one thing that takes an answer off the statement, while the claim email still says
+     * it was claimed.
+     */
+    private static function nothingCounts(ProcessCase $case): string
+    {
+        return $case->settlementLines->isEmpty()
+            ? 'No clearance has claimed or owed any money yet.'
+            : 'Nothing counts yet. Money was filed, but the clearance was sent back, and only what it files when it is answered again will count.';
+    }
+
+    /**
+     * Gratuity, referenced and never worked out: computing it is payroll's statutory surface,
+     * not ours. A plain date, so not given the reader's clock.
+     */
+    private static function gratuity(ProcessCase $case): string
+    {
+        return 'Due by '.$case->gratuity_due_at?->format('j F Y').'. Payroll works it out and pays it, so it is not in the net of claims.';
+    }
+
+    /** Where an issued document stands: waiting for the leaver, or their answer and who it came through. */
+    private static function whereItStands(IssuedDocument $document): string
+    {
+        return $document->answer === null
+            ? 'Waiting for '.$document->case->personName().self::outOnWhatsApp($document->case)
+            : $document->answerReads(FilamentTimezone::get()).self::handedOverBy($document).($document->reason === null ? '' : '. Why: '.$document->reason);
+    }
+
+    /**
+     * Who a message went to. The address is always here and the name only sometimes, which is
+     * the record doing its job: a message to somebody with no account, such as a leaver
+     * answering through a link, has an address to show and nobody to link it to, and the address
+     * is what a tribunal reads either way. A link that could not be sent for want of a personal
+     * address has no address to show, and says so.
+     */
+    private static function sentTo(NotificationDelivery $sent): string
+    {
+        return $sent->recipient instanceof User
+            ? $sent->recipient->name.' · '.($sent->recipient_address !== '' ? $sent->recipient_address : 'no address on record')
+            : $sent->recipient_address.' (no account here)';
     }
 
     /**
