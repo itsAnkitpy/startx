@@ -153,7 +153,7 @@ it('posts to the HR channel within a minute of an exit being raised, owed in the
         expect($this->calls)->toHaveCount(1);
 
         Livewire::actingAs(postColleague('chandni'))->test(ViewCase::class, ['record' => $deepaks->getKey()])
-            ->assertSee('Posts to your other tools')
+            ->assertSee('Sent to your other tools')
             ->assertSee('HR channel')
             ->assertSee("Deepak Iyer's Exit has started")
             ->assertSee('Manager approval')
@@ -348,6 +348,10 @@ it('refuses an address that is not https or that points inside a private network
     'a home network' => ['https://192.168.1.10/hook', 'This address points inside a private network, which we never call.'],
     'the cloud metadata address' => ['https://169.254.169.254/latest/meta-data/', 'This address points inside a private network, which we never call.'],
     'a carrier network' => ['https://100.100.100.200/hook', 'This address points inside a private network, which we never call.'],
+    // Read here as 8.8.8.8, and called at 10.0.0.5 once the call drops the curly brackets.
+    'an address read two ways' => ['https://10.0.0.5{@8.8.8.8#}/hook', 'Paste the address as your tool gives it, with no curly brackets and no name and @ before the server.'],
+    'curly brackets the call would drop' => ['https://8.8.8.8/hook{x}', 'Paste the address as your tool gives it, with no curly brackets and no name and @ before the server.'],
+    'a name before the server' => ['https://someone@8.8.8.8/hook', 'Paste the address as your tool gives it, with no curly brackets and no name and @ before the server.'],
 ]);
 
 it('saves a public address encrypted, shows only where it goes, and never sends it back to the browser', function () {
@@ -528,7 +532,7 @@ it('puts each post in the case\'s PDF as the page shows it', function () {
 
         WhatHappenedOnIt::asPdf($deepaks, 'Deepak');
 
-        expect($page)->toContain('Posts to your other tools')
+        expect($page)->toContain('Sent to your other tools')
             ->and($page)->toContain('HR channel')
             ->and($page)->toContain('Deepak Iyer&#039;s Exit has started')
             ->and($page)->toContain('200 ok');

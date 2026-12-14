@@ -6,13 +6,15 @@ use App\Process\Outbox;
 use App\Tenancy\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * One call to one of a company's other tools about one step of a case (module 11): saved in
  * the same write as the answer that owed it, and sent by the every-minute pass.
  *
  * One row for each call, not for each try. It counts its tries and keeps what came back last,
- * and carries the same key on every try so a tool that checks it drops a repeat.
+ * and carries the same key on every try so a tool that checks it drops a repeat. A call is a
+ * post, a new ticket, which keeps the number the helpdesk gave it, or the close of one.
  *
  * @see Outbox for when calls are owed, sent and tried again
  */
@@ -50,6 +52,40 @@ class IntegrationAttempt extends Model
     public function connection(): BelongsTo
     {
         return $this->belongsTo(IntegrationConnection::class, 'connection_id');
+    }
+
+    /** The new ticket a close closes. */
+    public function closes(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'closes_attempt_id');
+    }
+
+    /** The close owed for a new ticket, once one is. */
+    public function closedBy(): HasOne
+    {
+        return $this->hasOne(self::class, 'closes_attempt_id');
+    }
+
+    /**
+     * Whether "Send again" can still get it there: given up on, and not the close of a ticket
+     * the helpdesk opened without a number we could read, which no try can name.
+     */
+    public function mayBeSentAgain(): bool
+    {
+        return $this->status === self::Undelivered
+            && ! ($this->verb === Outbox::CloseATicket && $this->closes?->status === self::Sent && $this->closes->ticket_number === null);
+    }
+
+    /** What it was, in the words the case shows: the post's words, or the ticket and its title. */
+    public function whatWeSent(): string
+    {
+        $number = $this->verb === Outbox::CloseATicket ? $this->closes?->ticket_number : $this->ticket_number;
+
+        return match ($this->verb) {
+            Outbox::OpenATicket => 'New ticket'.($number === null ? '' : ' '.$number).': '.$this->message,
+            Outbox::CloseATicket => 'Close ticket'.($number === null ? '' : ' '.$number).': '.$this->message,
+            default => $this->message,
+        };
     }
 
     /** Whether it got there, in words that claim only that the tool took it. */

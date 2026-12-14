@@ -296,7 +296,7 @@ class WhatHappenedOnIt
 
                 Section::make('What we sent about this case')
                     ->columnSpanFull()
-                    ->description('Every message this product has sent about this case, and every post to your other tools, newest first. "Sent" means our mail server, or the other tool, accepted it — it is not proof that anybody read it.')
+                    ->description('Every message this product has sent about this case, and everything sent to your other tools, newest first. "Sent" means our mail server, or the other tool, accepted it — it is not proof that anybody read it.')
                     ->schema([
                         // A case that has had nothing sent about it is a real answer and
                         // reads as one. Without this the heading sits above blank space,
@@ -362,23 +362,27 @@ class WhatHappenedOnIt
                                     ->placeholder(''),
                             ]),
 
-                        // Beside the emails (module 11): each post a step owed, where it went,
-                        // and what the tool answered. One given up on reads "Not sent", and
-                        // "Send again" at the top of the page puts it back in line.
+                        // Beside the emails (module 11): each post, new ticket or close a step
+                        // owed, where it went, and what the tool answered. One given up on reads
+                        // "Not sent", and "Send again" at the top of the page puts it back in line.
                         RepeatableEntry::make('callsMade')
-                            ->label('Posts to your other tools')
+                            ->label('Sent to your other tools')
                             ->state(fn (ProcessCase $record): array => $record->callsMade->all())
                             ->visible(fn (ProcessCase $record): bool => $record->callsMade->isNotEmpty())
                             ->table([
-                                TableColumn::make('Post'),
-                                TableColumn::make('Posted to'),
-                                TableColumn::make('Step'),
-                                TableColumn::make('When'),
-                                TableColumn::make('Sent'),
+                                TableColumn::make('What we sent'),
+                                // The short columns are held at a width, or the long message
+                                // and reply either side squeeze them mid-word.
+                                TableColumn::make('Sent to')->width('9rem'),
+                                TableColumn::make('Step')->width('9rem'),
+                                TableColumn::make('When')->width('9rem'),
+                                TableColumn::make('Sent')->width('8rem'),
                                 TableColumn::make('What came back'),
                             ])
                             ->schema([
-                                TextEntry::make('message')->hiddenLabel(),
+                                TextEntry::make('message')
+                                    ->hiddenLabel()
+                                    ->state(fn (IntegrationAttempt $record): string => $record->whatWeSent()),
 
                                 TextEntry::make('connection.name')->hiddenLabel()->weight(FontWeight::Medium),
 
@@ -473,7 +477,7 @@ class WhatHappenedOnIt
                 'wrong' => (string) $sent->failure_reason,
             ], self::sentTheyMaySee($case)),
             'posted' => $case->callsMade->map(fn (IntegrationAttempt $call): array => [
-                'message' => $call->message,
+                'message' => $call->whatWeSent(),
                 'to' => (string) $call->connection->name,
                 'step' => self::stepPostedFrom($call),
                 'when' => ($call->attempted_at ?? $call->created_at)->timezone($clock)->format('j F Y, H:i'),
@@ -535,7 +539,7 @@ class WhatHappenedOnIt
             : $document->answerReads(FilamentTimezone::get()).self::handedOverBy($document).($document->reason === null ? '' : '. Why: '.$document->reason);
     }
 
-    /** The step a post was owed by, by its name in the version the case runs on. */
+    /** The step a call was owed by, by its name in the version the case runs on. */
     private static function stepPostedFrom(IntegrationAttempt $call): string
     {
         return (string) $call->case->template->steps->firstWhere('sequence', $call->step_sequence)?->name;

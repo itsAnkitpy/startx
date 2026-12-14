@@ -314,7 +314,7 @@ final class Permission
                     ],
                     self::ManageConnections => [
                         'label' => 'Connect your other tools',
-                        'description' => 'The Slack or Teams channels and other tools your steps post to, and the web address each one is reached at. That address is a secret: anybody who has it can post in your channel. One connection serves every branch, so this one only counts when it covers your whole company.',
+                        'description' => 'The Slack or Teams channels, helpdesks and other tools your steps send to, the web address each one is reached at, and how a helpdesk signs in. These are secrets: anybody who has them can post in your channel or open tickets in your helpdesk. One connection serves every branch, so this one only counts when it covers your whole company.',
                     ],
                 ],
             ],

@@ -1202,6 +1202,9 @@ final class CaseEngine
 
             $this->record($case, 'case_cancelled', $by, ['reason' => $reason]);
 
+            // The tickets it opened ask IT for work nobody now wants (module 11).
+            (new Outbox)->closeWhatItOpened($case);
+
             $this->tellEverybodyOnIt($case, $waiting, $by, TemplateCatalogue::CaseWithdrawnSubject, TemplateCatalogue::CaseWithdrawnWorkingOnIt, [
                 'case.changed_by' => $by->name,
                 'case.reason' => $reason,
@@ -1737,6 +1740,10 @@ final class CaseEngine
             if (! $case->initiatedBy?->is($case->subject)) {
                 $this->tell($case, TemplateCatalogue::CaseClosedInitiator, $case->initiatedBy);
             }
+        } else {
+            // Turned down: the tickets it opened ask IT for work nobody now wants (module 11).
+            // A finished case leaves its open tickets for IT to close by hand.
+            (new Outbox)->closeWhatItOpened($case);
         }
     }
 

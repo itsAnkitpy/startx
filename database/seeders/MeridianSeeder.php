@@ -60,6 +60,20 @@ class MeridianSeeder extends Seeder
         'message' => '{{ case.what_it_is_about }} has started. Last working day: {{ case.last_working_day }}. {{ case.number }}: {{ case.link }}',
     ];
 
+    /** The ticket Meridian's exit asks IT for as HR clearance opens (module 11 step 2). */
+    public const AskItForTheLaptop = [
+        'action' => 'ticket.create',
+        'connection' => 'helpdesk',
+        'title' => "Collect {{ case.person_name }}'s laptop",
+        'details' => 'Last working day: {{ case.last_working_day }}. {{ case.number }}: {{ case.link }}',
+    ];
+
+    /** Closed once HR's final check is done, as HR clearance opened it. */
+    public const CloseTheLaptopTicket = [
+        'action' => 'ticket.close',
+        'opened_by_step' => 2,
+    ];
+
     public function run(): void
     {
         $this->platformSuperadmin();
@@ -377,10 +391,13 @@ class MeridianSeeder extends Seeder
                 'on_open' => [self::PostToTheHrChannel],
             ])->create();
 
+        // IT is asked for the laptop as HR clearance opens, and the ticket is closed once HR's
+        // final check is done (module 11 step 2), once Meridian has set up its helpdesk under
+        // Connections as helpdesk.
         ProcessStep::factory()->of($exit)->at(2, 2)->named('HR clearance')
             ->asking($this->hrClearanceForm())
             ->heldByTheRole('hr_head')->offering('approved', 'rejected')->dueIn(48)
-            ->escalatingTo($lateItGoesTo)->create();
+            ->escalatingTo($lateItGoesTo)->state(['on_open' => [self::AskItForTheLaptop]])->create();
 
         // Finance is the one step that can be put on hold, and it is the step the whole
         // hold exists for: money is still being argued about, so neither approving nor
@@ -397,7 +414,7 @@ class MeridianSeeder extends Seeder
 
         ProcessStep::factory()->of($exit)->at(5, 3)->named('HR final check')
             ->heldByTheRole('hr_head')->offering('approved')->dueIn(24)
-            ->escalatingTo($lateItGoesTo)->create();
+            ->escalatingTo($lateItGoesTo)->state(['on_complete' => [self::CloseTheLaptopTicket]])->create();
 
         // The leaver's letters go out last, and not before the last working day, which is
         // the day the relieving letter relieves them from (module 09 step 3). No time limit

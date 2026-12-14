@@ -145,7 +145,7 @@
     @endif
 
     <h2>What we sent about this case</h2>
-    <p class="quiet">Every message this product has sent about this case, and every post to your other tools, newest first. "Sent" means our mail server, or the other tool, accepted it. It is not proof that anybody read it.</p>
+    <p class="quiet">Every message this product has sent about this case, and everything sent to your other tools, newest first. "Sent" means our mail server, or the other tool, accepted it. It is not proof that anybody read it.</p>
     @if ($sent === [] && $posted === [])
         <p class="quiet">Nothing has been sent about this case.</p>
     @elseif ($sent !== [])
@@ -168,10 +168,10 @@
         </table>
     @endif
     @if ($posted !== [])
-        <h3>Posts to your other tools</h3>
+        <h3>Sent to your other tools</h3>
         <table>
             <thead>
-                <tr><th>Post</th><th>Posted to</th><th>Step</th><th>When</th><th>Sent</th><th>What came back</th></tr>
+                <tr><th>What we sent</th><th>Sent to</th><th>Step</th><th>When</th><th>Sent</th><th>What came back</th></tr>
             </thead>
             <tbody>
                 @foreach ($posted as $post)

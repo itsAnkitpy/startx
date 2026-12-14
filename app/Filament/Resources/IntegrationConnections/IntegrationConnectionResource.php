@@ -15,10 +15,12 @@ use Filament\Tables\Table;
 use UnitEnum;
 
 /**
- * The company's connections to its other tools (module 11 step 1): a Slack or Teams channel,
- * or any tool that takes plain JSON, each reached at the web address the company pasted.
+ * The company's connections to its other tools (module 11): a Slack or Teams channel, any tool
+ * that takes plain JSON, or a helpdesk (step 2), each reached at the web address the company
+ * pasted.
  *
- * One page with modals, as the designations are: a connection is four fields. Whether
+ * One page with modals, as the designations are: a connection is four fields, and a helpdesk's
+ * sign-in and ticket layout besides. Whether
  * somebody may open it is {@see IntegrationConnectionPolicy}.
  */
 class IntegrationConnectionResource extends Resource

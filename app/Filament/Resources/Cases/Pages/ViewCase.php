@@ -90,9 +90,10 @@ class ViewCase extends ViewRecord
     }
 
     /**
-     * Put every post on this case that was given up on back in line (module 11), for once its
-     * connection's address is mended. The next every-minute pass sends each in the same words
-     * with the same key, to the address the connection has now, and tries again as before.
+     * Put everything sent to another tool about this case that was given up on back in line
+     * (module 11), for once its connection is mended. The next every-minute pass sends each in
+     * the same words with the same key, as the connection is set up now, a ticket before its
+     * close, and tries again as before.
      */
     private function sendThePostsAgain(): Action
     {
@@ -100,10 +101,10 @@ class ViewCase extends ViewRecord
             ->label('Send again')
             ->icon('heroicon-o-arrow-path')
             ->color('gray')
-            ->visible(fn (): bool => $this->theCase()->callsMade->contains('status', IntegrationAttempt::Undelivered))
-            ->modalHeading('Send the posts that could not be sent again')
-            ->modalDescription(fn (): string => 'They go out within a minute, in the same words, to the address each connection has now: '
-                .$this->theCase()->callsMade->where('status', IntegrationAttempt::Undelivered)->pluck('connection.name')->unique()->join(', ', ' and ')
+            ->visible(fn (): bool => $this->theCase()->callsMade->contains(fn (IntegrationAttempt $call): bool => $call->mayBeSentAgain()))
+            ->modalHeading('Send again what could not be sent')
+            ->modalDescription(fn (): string => 'It goes out within a minute, in the same words, as each connection is set up now: '
+                .$this->theCase()->callsMade->filter->mayBeSentAgain()->pluck('connection.name')->unique()->join(', ', ' and ')
                 .'. If an address was wrong, mend it under Connections first.')
             ->modalSubmitActionLabel('Send again')
             ->action(function (): void {
@@ -113,8 +114,8 @@ class ViewCase extends ViewRecord
 
                 Notification::make()
                     ->success()
-                    ->title($count === 1 ? 'The post is back in line' : $count.' posts are back in line')
-                    ->body('They go out within a minute. How it went shows below under what we sent.')
+                    ->title($count === 1 ? 'It is back in line' : $count.' are back in line')
+                    ->body('It goes out within a minute. How it went shows below under what we sent.')
                     ->send();
             });
     }
