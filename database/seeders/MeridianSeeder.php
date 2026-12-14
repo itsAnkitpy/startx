@@ -53,6 +53,13 @@ class MeridianSeeder extends Seeder
     /** The client company's own address is this, plus the domain in the environment. */
     public const Slug = 'meridian';
 
+    /** What Meridian's exit posts to its HR channel as it is raised (module 11 step 1). */
+    public const PostToTheHrChannel = [
+        'action' => 'webhook.post',
+        'connection' => 'hr-channel',
+        'message' => '{{ case.what_it_is_about }} has started. Last working day: {{ case.last_working_day }}. {{ case.number }}: {{ case.link }}',
+    ];
+
     public function run(): void
     {
         $this->platformSuperadmin();
@@ -361,9 +368,14 @@ class MeridianSeeder extends Seeder
 
         $lateItGoesTo = ['kind' => 'role_global', 'role' => 'hr_director'];
 
+        // The HR channel hears of every exit as it is raised (module 11 step 1), once Meridian has
+        // pasted its address under Connections as hr-channel. Until then nothing is posted.
         ProcessStep::factory()->of($exit)->at(1, 1)->named('Manager approval')
             ->offering('approved', 'rejected')->dueIn(48)->escalatingTo($lateItGoesTo)
-            ->state(['assignee_rule' => ['kind' => 'reporting_manager']])->create();
+            ->state([
+                'assignee_rule' => ['kind' => 'reporting_manager'],
+                'on_open' => [self::PostToTheHrChannel],
+            ])->create();
 
         ProcessStep::factory()->of($exit)->at(2, 2)->named('HR clearance')
             ->asking($this->hrClearanceForm())

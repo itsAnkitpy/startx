@@ -170,6 +170,16 @@ final class Permission
     public const WriteLetters = 'write_letters';
 
     /**
+     * Setting up the connections to the company's other tools, such as the Slack or Teams
+     * channel a step posts to (module 11 step 1).
+     *
+     * Apart from {@see ManageSettings} because a connection's address is itself a secret:
+     * whoever holds it can post in the company's channel. Asked over the whole company, as
+     * the letters are, because one connection serves every branch.
+     */
+    public const ManageConnections = 'manage_connections';
+
+    /**
      * The same actions, in the words a client reads on the roles screen, grouped by the
      * thing each one is about.
      *
@@ -301,6 +311,10 @@ final class Permission
                     self::WriteLetters => [
                         'label' => 'Write the letters sent in your name',
                         'description' => 'The relieving and experience letters a leaver is given, and the letterhead, signature and footer they are printed with. A letter goes out over the signature uploaded here, so whoever holds this writes words that appear above it. The same letters go to a leaver in every branch, so this one only counts when it covers your whole company.',
+                    ],
+                    self::ManageConnections => [
+                        'label' => 'Connect your other tools',
+                        'description' => 'The Slack or Teams channels and other tools your steps post to, and the web address each one is reached at. That address is a secret: anybody who has it can post in your channel. One connection serves every branch, so this one only counts when it covers your whole company.',
                     ],
                 ],
             ],

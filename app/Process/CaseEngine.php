@@ -231,6 +231,14 @@ final class CaseEngine
 
         $case = $waiting->first()->case;
 
+        // Owed in this write rather than after it (module 11), so a post exists if and only if
+        // the step opened, and the pass sends it. A step reopened by a send-back has opened
+        // again, and posts again, as it tells its holder again.
+        $outbox = new Outbox;
+        $waiting
+            ->filter(fn (AvailableStep $step) => in_array($step->step->sequence, $arrived, true))
+            ->each(fn (AvailableStep $step) => $outbox->owe($case, $step->step, opened: true));
+
         DB::afterCommit(function () use ($case, $arrived, $by, $cameBack): void {
             // Read again, because the write around this one may have answered the step
             // already: Priya raising a request whose first step any administrator holds
@@ -247,7 +255,8 @@ final class CaseEngine
 
     /**
      * Everybody a step being answered has news for: whoever is next, and whoever raised the
-     * case, who would otherwise have to go and look — the old tool's first failure.
+     * case, who would otherwise have to go and look — the old tool's first failure. And the
+     * company's other tools, where the step finished posts to one (module 11).
      *
      * Whoever raised it hears about every step answered, a hold and a send-back included, and
      * a turning down with its reason. Not about their own answer, not once the case has
@@ -274,6 +283,12 @@ final class CaseEngine
         ?ProcessStep $sentBackTo = null,
         ?User $heldBy = null,
     ): void {
+        // A step finished, in the same write, as an opening one is in tellWhoseTurnItIs (module
+        // 11). A hold, a send-back or a turning down does not finish it.
+        if (in_array($outcome, CaseStep::PassingOutcomes, true)) {
+            (new Outbox)->owe($case, $answered, opened: false);
+        }
+
         $waiting = $this->reader->for($case);
         $why = trim((string) $reason) !== '' ? trim((string) $reason) : 'none';
 

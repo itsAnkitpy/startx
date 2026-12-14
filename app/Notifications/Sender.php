@@ -274,7 +274,8 @@ final class Sender
     }
 
     /**
-     * The facts every message about a case can use, whoever it is going to.
+     * The facts every message about a case can use, whoever it is going to. Public because a
+     * post to a company's channel uses the same ones (module 11).
      *
      * Only the tokens this step's own two messages need. A token with no value renders as
      * nothing, so the messages that wait on later steps read no worse for the ones that
@@ -283,7 +284,7 @@ final class Sender
      *
      * @return array<string, string>
      */
-    private function factsAbout(ProcessCase $case, string $recipient, ?string $recipientsTimezone): array
+    public function factsAbout(ProcessCase $case, string $recipient, ?string $recipientsTimezone): array
     {
         return [
             'person.name' => $recipient,

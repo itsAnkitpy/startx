@@ -145,10 +145,10 @@
     @endif
 
     <h2>What we sent about this case</h2>
-    <p class="quiet">Every message this product has sent about this case, newest first. "Sent" means our mail server accepted the message. It is not proof that anybody read it.</p>
-    @if ($sent === [])
+    <p class="quiet">Every message this product has sent about this case, and every post to your other tools, newest first. "Sent" means our mail server, or the other tool, accepted it. It is not proof that anybody read it.</p>
+    @if ($sent === [] && $posted === [])
         <p class="quiet">Nothing has been sent about this case.</p>
-    @else
+    @elseif ($sent !== [])
         <table>
             <thead>
                 <tr><th>Message</th><th>Sent to</th><th>Why it went out</th><th>When</th><th>Sent</th><th>What went wrong</th></tr>
@@ -162,6 +162,26 @@
                         <td>{{ $message['when'] }}</td>
                         <td>{{ $message['how'] }}</td>
                         <td>{{ $message['wrong'] }}</td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    @endif
+    @if ($posted !== [])
+        <h3>Posts to your other tools</h3>
+        <table>
+            <thead>
+                <tr><th>Post</th><th>Posted to</th><th>Step</th><th>When</th><th>Sent</th><th>What came back</th></tr>
+            </thead>
+            <tbody>
+                @foreach ($posted as $post)
+                    <tr>
+                        <td>{{ $post['message'] }}</td>
+                        <td>{{ $post['to'] }}</td>
+                        <td>{{ $post['step'] }}</td>
+                        <td>{{ $post['when'] }}</td>
+                        <td>{{ $post['how'] }}</td>
+                        <td>{{ $post['back'] }}</td>
                     </tr>
                 @endforeach
             </tbody>

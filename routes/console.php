@@ -1,11 +1,13 @@
 <?php
 
+use App\Models\IntegrationAttempt;
 use App\Models\NotificationDelivery;
 use App\Models\Tenant;
 use App\Notifications\Chasing;
 use App\Notifications\DailySummary;
 use App\Notifications\TryingAgain;
 use App\Process\CaseEngine;
+use App\Process\Outbox;
 use App\Tenancy\TenantContext;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -20,8 +22,9 @@ Artisan::command('inspire', function () {
 | save each exit that has missed its legal deadline for paying (module 13 step 2), remind
 | whoever holds a step that is part-way through its time, tell whoever is above it once it
 | has run out, warn when a case has passed the deadline the law sets, send each daily
-| summary whose hour has come, and try again each message the mail server refused.
-| Switching off goes first, so nothing is chased onto somebody who has just gone.
+| summary whose hour has come, try again each message the mail server refused, and send each
+| post to another tool the company's steps owe (module 11). Switching off goes first, so
+| nothing is chased onto somebody who has just gone.
 |
 | Each message, each switch-off and each saved miss goes out in its own short write, so a slow mail server
 | holds up one message rather than a whole client's, and a failure cannot take the record of
@@ -67,7 +70,15 @@ Artisan::command('steps:chase', function (): void {
                 ->filter(fn (?NotificationDelivery $delivery) => $delivery?->status === NotificationDelivery::Sent)
                 ->count();
 
+            $posts = TenantContext::run($company, fn () => (new Outbox)->owed());
+
+            $posted = collect($posts)
+                ->map($inItsOwnWrite)
+                ->filter(fn (?IntegrationAttempt $call) => $call?->status === IntegrationAttempt::Sent)
+                ->count();
+
             $this->line($company->name.': '.$sent.' of '.count($owed).' sent'
+                .($posts !== [] ? ', '.$posted.' of '.count($posts).' posted' : '')
                 .($switchedOff > 0 ? ', sign-in switched off for '.$switchedOff : '')
                 .($missesSaved > 0 ? ', missed deadline saved for '.$missesSaved : ''));
         } catch (Throwable $failed) {
@@ -75,6 +86,6 @@ Artisan::command('steps:chase', function (): void {
             $this->error($company->name.': '.$failed->getMessage());
         }
     }
-})->purpose('Switch off sign-in once a last working day has ended, save each missed legal deadline, chase late steps, warn when a legal deadline has passed, send each daily summary at its hour, and try again each message the mail server refused')
+})->purpose('Switch off sign-in once a last working day has ended, save each missed legal deadline, chase late steps, warn when a legal deadline has passed, send each daily summary at its hour, try again each message the mail server refused, and send each post owed to another tool')
     ->everyMinute()
     ->withoutOverlapping(10);

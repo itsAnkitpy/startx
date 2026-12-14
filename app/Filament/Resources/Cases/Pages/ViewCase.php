@@ -6,6 +6,7 @@ use App\Exceptions\ProcessRefused;
 use App\Filament\Pages\StartOnboarding;
 use App\Filament\Resources\Cases\CaseResource;
 use App\Filament\Resources\Cases\Schemas\WhatHappenedOnIt;
+use App\Models\IntegrationAttempt;
 use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
 use App\Models\Succession;
@@ -16,6 +17,7 @@ use App\Process\CaseEngine;
 use App\Process\CaseHistory;
 use App\Process\DocumentLinks;
 use App\Process\Onboarding;
+use App\Process\Outbox;
 use App\Process\StepForm;
 use App\Process\StepLink;
 use Carbon\CarbonImmutable;
@@ -44,7 +46,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * to their documents, and issue them a document once it has closed. On an approved hiring
  * request, start an onboarding from it. For somebody with no email, open their own page or
  * their documents to go through with them at the desk, or send either on WhatsApp (module 10.2).
- * On any case, download its history as a PDF (module 13).
+ * On any case, download its history as a PDF (module 13), and send again a post to another tool
+ * that could not be sent (module 11).
  */
 class ViewCase extends ViewRecord
 {
@@ -81,8 +84,39 @@ class ViewCase extends ViewRecord
             $this->cancelOnboarding(),
             $this->overrideAHold(),
             $this->handOverTheirWork(),
+            $this->sendThePostsAgain(),
             $this->downloadAsPdf(),
         ];
+    }
+
+    /**
+     * Put every post on this case that was given up on back in line (module 11), for once its
+     * connection's address is mended. The next every-minute pass sends each in the same words
+     * with the same key, to the address the connection has now, and tries again as before.
+     */
+    private function sendThePostsAgain(): Action
+    {
+        return Action::make('sendThePostsAgain')
+            ->label('Send again')
+            ->icon('heroicon-o-arrow-path')
+            ->color('gray')
+            ->visible(fn (): bool => $this->theCase()->callsMade->contains('status', IntegrationAttempt::Undelivered))
+            ->modalHeading('Send the posts that could not be sent again')
+            ->modalDescription(fn (): string => 'They go out within a minute, in the same words, to the address each connection has now: '
+                .$this->theCase()->callsMade->where('status', IntegrationAttempt::Undelivered)->pluck('connection.name')->unique()->join(', ', ' and ')
+                .'. If an address was wrong, mend it under Connections first.')
+            ->modalSubmitActionLabel('Send again')
+            ->action(function (): void {
+                $case = $this->theCase();
+                $count = (new Outbox)->sendAgain($case);
+                $case->unsetRelation('callsMade');
+
+                Notification::make()
+                    ->success()
+                    ->title($count === 1 ? 'The post is back in line' : $count.' posts are back in line')
+                    ->body('They go out within a minute. How it went shows below under what we sent.')
+                    ->send();
+            });
     }
 
     /**

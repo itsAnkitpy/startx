@@ -451,6 +451,12 @@ class ProcessCase extends Model
         return $this->hasMany(NotificationDelivery::class, 'case_id')->with('recipient', 'triggeredBy')->latest('id');
     }
 
+    /** Every call to one of the company's other tools about this case (module 11), newest first. */
+    public function callsMade(): HasMany
+    {
+        return $this->hasMany(IntegrationAttempt::class, 'case_id')->chaperone('case')->with('connection')->latest('id');
+    }
+
     /** Every document issued on this case (module 09), in the order it was issued. */
     public function issuedDocuments(): HasMany
     {

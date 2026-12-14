@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Cases\Schemas;
 
 use App\Models\CaseEvent;
 use App\Models\DocumentLink;
+use App\Models\IntegrationAttempt;
 use App\Models\IssuedDocument;
 use App\Models\NotificationDelivery;
 use App\Models\ProcessCase;
@@ -295,7 +296,7 @@ class WhatHappenedOnIt
 
                 Section::make('What we sent about this case')
                     ->columnSpanFull()
-                    ->description('Every message this product has sent about this case, newest first. "Sent" means our mail server accepted the message — it is not proof that anybody read it.')
+                    ->description('Every message this product has sent about this case, and every post to your other tools, newest first. "Sent" means our mail server, or the other tool, accepted it — it is not proof that anybody read it.')
                     ->schema([
                         // A case that has had nothing sent about it is a real answer and
                         // reads as one. Without this the heading sits above blank space,
@@ -304,7 +305,7 @@ class WhatHappenedOnIt
                             ->hiddenLabel()
                             ->color('gray')
                             ->state('Nothing has been sent about this case.')
-                            ->visible(fn (ProcessCase $record): bool => self::sentTheyMaySee($record) === []),
+                            ->visible(fn (ProcessCase $record): bool => self::sentTheyMaySee($record) === [] && $record->callsMade->isEmpty()),
 
                         RepeatableEntry::make('messagesSent')
                             ->hiddenLabel()
@@ -358,6 +359,54 @@ class WhatHappenedOnIt
                                 TextEntry::make('failure_reason')
                                     ->hiddenLabel()
                                     ->color('danger')
+                                    ->placeholder(''),
+                            ]),
+
+                        // Beside the emails (module 11): each post a step owed, where it went,
+                        // and what the tool answered. One given up on reads "Not sent", and
+                        // "Send again" at the top of the page puts it back in line.
+                        RepeatableEntry::make('callsMade')
+                            ->label('Posts to your other tools')
+                            ->state(fn (ProcessCase $record): array => $record->callsMade->all())
+                            ->visible(fn (ProcessCase $record): bool => $record->callsMade->isNotEmpty())
+                            ->table([
+                                TableColumn::make('Post'),
+                                TableColumn::make('Posted to'),
+                                TableColumn::make('Step'),
+                                TableColumn::make('When'),
+                                TableColumn::make('Sent'),
+                                TableColumn::make('What came back'),
+                            ])
+                            ->schema([
+                                TextEntry::make('message')->hiddenLabel(),
+
+                                TextEntry::make('connection.name')->hiddenLabel()->weight(FontWeight::Medium),
+
+                                TextEntry::make('step_sequence')
+                                    ->hiddenLabel()
+                                    ->color('gray')
+                                    ->state(fn (IntegrationAttempt $record): string => self::stepPostedFrom($record)),
+
+                                TextEntry::make('attempted_at')
+                                    ->hiddenLabel()
+                                    ->state(fn (IntegrationAttempt $record) => $record->attempted_at ?? $record->created_at)
+                                    ->dateTime('j F Y, H:i'),
+
+                                TextEntry::make('status')
+                                    ->hiddenLabel()
+                                    ->badge()
+                                    ->state(fn (IntegrationAttempt $record): string => $record->howItWent())
+                                    ->color(fn (IntegrationAttempt $record): string => match ($record->status) {
+                                        IntegrationAttempt::Sent => 'success',
+                                        IntegrationAttempt::Failed => 'warning',
+                                        IntegrationAttempt::Undelivered => 'danger',
+                                        default => 'gray',
+                                    }),
+
+                                TextEntry::make('response_body')
+                                    ->hiddenLabel()
+                                    ->color(fn (IntegrationAttempt $record): string => $record->status === IntegrationAttempt::Sent ? 'gray' : 'danger')
+                                    ->state(fn (IntegrationAttempt $record): string => $record->whatCameBack())
                                     ->placeholder(''),
                             ]),
                     ]),
@@ -423,6 +472,14 @@ class WhatHappenedOnIt
                 'how' => $sent->howItWent(),
                 'wrong' => (string) $sent->failure_reason,
             ], self::sentTheyMaySee($case)),
+            'posted' => $case->callsMade->map(fn (IntegrationAttempt $call): array => [
+                'message' => $call->message,
+                'to' => (string) $call->connection->name,
+                'step' => self::stepPostedFrom($call),
+                'when' => ($call->attempted_at ?? $call->created_at)->timezone($clock)->format('j F Y, H:i'),
+                'how' => $call->howItWent(),
+                'back' => $call->whatCameBack(),
+            ])->all(),
         ])->render())->output();
     }
 
@@ -476,6 +533,12 @@ class WhatHappenedOnIt
         return $document->answer === null
             ? 'Waiting for '.$document->case->personName().self::outOnWhatsApp($document->case)
             : $document->answerReads(FilamentTimezone::get()).self::handedOverBy($document).($document->reason === null ? '' : '. Why: '.$document->reason);
+    }
+
+    /** The step a post was owed by, by its name in the version the case runs on. */
+    private static function stepPostedFrom(IntegrationAttempt $call): string
+    {
+        return (string) $call->case->template->steps->firstWhere('sequence', $call->step_sequence)?->name;
     }
 
     /**
