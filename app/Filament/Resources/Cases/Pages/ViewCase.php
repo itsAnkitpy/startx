@@ -9,12 +9,14 @@ use App\Filament\Resources\Cases\Schemas\WhatHappenedOnIt;
 use App\Models\IntegrationAttempt;
 use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
+use App\Models\SettlementLine;
 use App\Models\Succession;
 use App\Models\User;
 use App\Process\AvailableStep;
 use App\Process\AvailableSteps;
 use App\Process\CaseEngine;
 use App\Process\CaseHistory;
+use App\Process\CsvFile;
 use App\Process\DocumentLinks;
 use App\Process\Onboarding;
 use App\Process\Outbox;
@@ -43,7 +45,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * One case, with the whole story of it underneath — and, on somebody's exit, the six
  * things that can be done to it from this screen: change its last working day, withdraw
  * it, override a clearance on hold, hand over their work, send the leaver a fresh link
- * to their documents, and issue them a document once it has closed. On an approved hiring
+ * to their documents, and issue them a document once it has closed, and once they have left,
+ * download their settlement for payroll (module 11). On an approved hiring
  * request, start an onboarding from it. For somebody with no email, open their own page or
  * their documents to go through with them at the desk, or send either on WhatsApp (module 10.2).
  * On any case, download its history as a PDF (module 13), and send again a post to another tool
@@ -51,6 +54,19 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class ViewCase extends ViewRecord
 {
+    /**
+     * India's 36 state and union territory codes, as ISO's list stood on 15 December 2026, for
+     * the payroll file (module 11 step 4): 28 states and 8 union territories. Since November 2023
+     * Odisha is IN-OD, Chhattisgarh IN-CG, Telangana IN-TS and Uttarakhand IN-UK, IN-DH replaced
+     * IN-DD and IN-DN, and IN-LA is Ladakh. Kept beside its only reader.
+     */
+    private const IndianStateCodes = [
+        'IN-AN', 'IN-AP', 'IN-AR', 'IN-AS', 'IN-BR', 'IN-CG', 'IN-CH', 'IN-DH', 'IN-DL',
+        'IN-GA', 'IN-GJ', 'IN-HP', 'IN-HR', 'IN-JH', 'IN-JK', 'IN-KA', 'IN-KL', 'IN-LA',
+        'IN-LD', 'IN-MH', 'IN-ML', 'IN-MN', 'IN-MP', 'IN-MZ', 'IN-NL', 'IN-OD', 'IN-PB',
+        'IN-PY', 'IN-RJ', 'IN-SK', 'IN-TN', 'IN-TR', 'IN-TS', 'IN-UK', 'IN-UP', 'IN-WB',
+    ];
+
     protected static string $resource = CaseResource::class;
 
     public function getTitle(): string
@@ -85,7 +101,16 @@ class ViewCase extends ViewRecord
             $this->overrideAHold(),
             $this->handOverTheirWork(),
             $this->sendThePostsAgain(),
-            $this->downloadAsPdf(),
+            // One button for both downloads, so the title keeps its room (module 11 step 4's walk).
+            ActionGroup::make([
+                $this->downloadAsPdf(),
+                $this->downloadForPayroll(),
+            ])
+                ->label('Download')
+                ->icon('heroicon-o-arrow-down-tray')
+                ->color('gray')
+                ->dropdownWidth(Width::ExtraSmall)
+                ->button(),
         ];
     }
 
@@ -141,6 +166,93 @@ class ViewCase extends ViewRecord
                     ['Content-Type' => 'application/pdf'],
                 );
             });
+    }
+
+    /**
+     * The exit's settlement as a CSV for payroll (module 11 step 4): one row for each amount on
+     * the statement, read through the statement's own method so the two cannot disagree, claimed
+     * first and then owed, as the page lists them. No total or net row, which a payroll's import
+     * would read as one more amount. A disputed amount is in it and marked, as it counts in the net.
+     *
+     * Only once they have left, as their final letters are, and only to whoever may see the money
+     * on this exit. Refused, saying why, while their office has no real Indian state code, since
+     * professional tax follows the state they worked in, or their job row has no employee code.
+     */
+    private function downloadForPayroll(): Action
+    {
+        return Action::make('downloadForPayroll')
+            ->label('Download for payroll')
+            ->icon('heroicon-o-banknotes')
+            ->color('gray')
+            ->visible(fn (): bool => $this->theCase()->statutory_from !== null
+                && DocumentLinks::theyLeftBy($this->theCase())
+                && (auth()->user()?->can('viewSettlement', $this->theCase()) ?? false))
+            ->action(function (): ?StreamedResponse {
+                $case = $this->theCase();
+                $refused = $this->whyPayrollCannotTakeIt($case);
+
+                if ($refused !== null) {
+                    Notification::make()
+                        ->danger()
+                        ->title('Not downloaded')
+                        ->body($refused)
+                        ->send();
+
+                    return null;
+                }
+
+                $job = $case->subjectEmploymentRecord;
+                $clock = FilamentTimezone::get();
+
+                $rows = collect(SettlementLine::onTheStatementOf($case))
+                    ->sortBy(fn (array $row): bool => $row['line']->direction === SettlementLine::Payable)
+                    ->map(fn (array $row): array => [
+                        (string) $job->employee_code,
+                        (string) $case->subject?->name,
+                        '#'.$case->number,
+                        $case->statutory_from->toDateString(),
+                        (string) $job->office->state_code,
+                        $row['clearance'],
+                        $row['line']->label,
+                        (string) $row['line']->reason,
+                        $row['line']->direction === SettlementLine::Recovery ? 'Claimed' : 'Owed',
+                        number_format($row['line']->amount_paise / 100, 2, '.', ''),
+                        $row['disputed'] ? 'Yes' : 'No',
+                        $row['filed_at']->timezone($clock)->toDateString(),
+                    ]);
+
+                return CsvFile::download('settlement-'.$case->number.'.csv', [
+                    'Employee code', 'Name', 'Exit', 'Last working day', 'State code', 'Clearance',
+                    'Asked as', 'Reason', 'Claimed or owed', 'Amount in rupees', 'Disputed', 'Filed on',
+                ], $rows);
+            });
+    }
+
+    /**
+     * Why payroll cannot be handed this exit, or null when it can.
+     *
+     * The code is read off the office as it stands now, not the copy the job row kept of it: a
+     * job row is never changed once written, while a mistyped code is corrected on the office's
+     * own form, which is where this sends HR.
+     */
+    private function whyPayrollCannotTakeIt(ProcessCase $case): ?string
+    {
+        $office = $case->subjectEmploymentRecord?->office;
+
+        if ($office === null) {
+            return $case->subject?->name.'\'s job row names no office, so payroll cannot be told which state\'s professional tax applies.';
+        }
+
+        // Payroll matches each amount to a person by their code, so a row without one reaches nobody.
+        if (blank($case->subjectEmploymentRecord->employee_code)) {
+            return $case->subject?->name.'\'s job row has no employee code, so payroll cannot tell whose amounts these are.';
+        }
+
+        if (! in_array($office->state_code, self::IndianStateCodes, true)) {
+            return 'The state code of '.$office->name.' is '.($office->state_code ?? 'empty').', which is not one of India\'s 36. Payroll needs it for professional tax. Correct it under Offices, then download again.';
+        }
+
+        return null;
     }
 
     /**

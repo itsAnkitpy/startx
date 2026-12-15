@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Filament\Resources\Cases\CaseResource;
 use App\Models\DeadlineBreach;
 use App\Process\CaseHistory;
+use App\Process\CsvFile;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
@@ -157,7 +158,7 @@ class MissedDeadlines extends Page implements HasTable
     /** The rows on the list, every page of them, in its order. */
     private function csv(CaseHistory $history): StreamedResponse
     {
-        $rows = $this->getFilteredSortedTableQuery()->get()->map(fn (DeadlineBreach $miss): array => array_map(self::asText(...), [
+        $rows = $this->getFilteredSortedTableQuery()->get()->map(fn (DeadlineBreach $miss): array => [
             '#'.$miss->case->number,
             (string) $miss->case->subject?->name,
             (string) $miss->case->subjectEmploymentRecord?->orgUnit?->name,
@@ -166,26 +167,8 @@ class MissedDeadlines extends Page implements HasTable
             (string) $miss->holder?->name,
             $history->stateOf($miss->case),
             $miss->detected_at->timezone(FilamentTimezone::get())->format('Y-m-d H:i'),
-        ]));
+        ]);
 
-        return response()->streamDownload(function () use ($rows): void {
-            $out = fopen('php://output', 'w');
-
-            // Excel reads a file as UTF-8 only when it starts with this mark.
-            fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['Exit', 'Leaver', 'Department', 'Deadline', 'Waiting on', 'Picked up by', 'Exit now', 'Saved'], escape: '');
-
-            foreach ($rows as $row) {
-                fputcsv($out, $row, escape: '');
-            }
-
-            fclose($out);
-        }, 'missed-deadlines.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
-    }
-
-    /** A cell a spreadsheet would run as a formula, made to read as text. */
-    private static function asText(string $cell): string
-    {
-        return preg_match('/^[=+\-@\t\r]/', $cell) === 1 ? "'".$cell : $cell;
+        return CsvFile::download('missed-deadlines.csv', ['Exit', 'Leaver', 'Department', 'Deadline', 'Waiting on', 'Picked up by', 'Exit now', 'Saved'], $rows);
     }
 }
