@@ -14,9 +14,12 @@ use App\Settings\Settings;
 use Filament\Auth\Notifications\ResetPassword;
 use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Auth\EloquentUserProvider;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -56,6 +59,12 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->declareTheSwitchesClientsCanChange();
         $this->holdUploadsToWhatAClearanceDocumentMayBe();
+
+        // A helpdesk calling to say a ticket is closed (module 11 step 3), held to 60 calls a
+        // minute for each key rather than each IP: Freshservice calls every company it serves
+        // from the same few addresses. Calls with no key share one count.
+        RateLimiter::for('helpdesk', fn (Request $request): Limit => Limit::perMinute(60)
+            ->by('helpdesk:'.hash('sha256', (string) ($request->bearerToken() ?? $request->getUser()))));
 
         // No account survives its last working day, and that has to be true of
         // authentication itself rather than only of the panel's own door.

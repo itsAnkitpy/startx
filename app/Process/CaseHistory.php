@@ -561,6 +561,12 @@ class CaseHistory
 
         $trail = $acted === null ? [] : (array) $acted->payload;
 
+        // A helpdesk closing the ticket approves the row of whoever had picked the step up, and
+        // the helpdesk is who answered (module 11 step 3).
+        if (isset($trail['answered_by']['connection'])) {
+            $who = (string) $trail['answered_by']['name'];
+        }
+
         // An override is somebody else's act on the holder's row, so the row's name alone
         // read "Closed over the hold by Chandni Verma", as though finance had ended its own
         // hold. ServiceNow customers complain of exactly that log (module 07, finding 15).
@@ -680,8 +686,9 @@ class CaseHistory
      * has ever read it, so an approval Priya gave on Rakesh's behalf has read on this page
      * as an approval Priya gave — which is the record a tribunal would be handed. The
      * queue card says it before she answers; this is the same fact read back a year later.
-     * An answer given at HR's desk names who opened it there (module 10.2, P4), and one through a
-     * link sent on WhatsApp who sent it (step 4, D3).
+     * An answer given at HR's desk names who opened it there (module 10.2, P4), one through a
+     * link sent on WhatsApp who sent it (step 4, D3), and a helpdesk's the ticket it closed
+     * (module 11 step 3).
      *
      * @param  array<string, mixed>  $said  One line of the trail, as the engine wrote it.
      */
@@ -690,11 +697,13 @@ class CaseHistory
         $away = (string) (((array) ($said['covering_for'] ?? []))['name'] ?? '');
         $filledInBy = (string) (((array) ($said['answered_by'] ?? []))['filled_in_by'] ?? '');
         $sentOnWhatsAppBy = (string) (((array) ($said['answered_by'] ?? []))['sent_on_whatsapp_by'] ?? '');
+        $ticket = (string) (((array) ($said['answered_by'] ?? []))['ticket'] ?? '');
 
         return match (true) {
             $away !== '' => ", on {$away}'s behalf while covering for them",
             $filledInBy !== '' => ", filled in with {$filledInBy}",
             $sentOnWhatsAppBy !== '' => ", through a link {$sentOnWhatsAppBy} sent on WhatsApp",
+            $ticket !== '' => ", when ticket {$ticket} was closed",
             default => '',
         };
     }

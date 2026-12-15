@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Tenancy\BelongsToTenant;
+use App\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
@@ -28,7 +29,7 @@ use InvalidArgumentException;
  * `{{ ticket.number }}`.
  */
 #[Fillable(['key', 'name', 'adapter', 'address', 'credentials', 'ticket_settings'])]
-#[Hidden(['address', 'credentials'])]
+#[Hidden(['address', 'credentials', 'inbound_key_hash'])]
 class IntegrationConnection extends Model
 {
     use BelongsToTenant;
@@ -42,8 +43,8 @@ class IntegrationConnection extends Model
     ];
 
     /**
-     * Only a helpdesk signs in or lays out tickets. A connection changed to another kind drops
-     * both, so a sign-in never goes with a post to a channel.
+     * Only a helpdesk signs in, lays out tickets or calls us back. A connection changed to
+     * another kind drops all three, so a sign-in never goes with a post to a channel.
      */
     protected static function booted(): void
     {
@@ -51,8 +52,37 @@ class IntegrationConnection extends Model
             if ($connection->adapter !== 'helpdesk') {
                 $connection->credentials = null;
                 $connection->ticket_settings = null;
+                $connection->inbound_key_hash = null;
             }
         });
+    }
+
+    /**
+     * Make the key this helpdesk calls us with (step 3), and give it back this once: only its
+     * SHA-256 is kept, as a leaver's link's is. A new one stops the one before.
+     */
+    public function makeAKey(): string
+    {
+        $key = Str::random(48);
+
+        $this->forceFill(['inbound_key_hash' => hash('sha256', $key)])->save();
+
+        return $key;
+    }
+
+    /**
+     * The helpdesk calling with this key, found only inside the company the address names, so
+     * another company's key finds nothing. No company in scope, on the platform's own address,
+     * is answered as a key that opens nothing, as a link is.
+     */
+    public static function calling(?string $key): ?self
+    {
+        if ($key === null || $key === '' || TenantContext::id() === null) {
+            return null;
+        }
+
+        // Only a helpdesk has a key: the database refuses one on any other kind.
+        return self::query()->where('inbound_key_hash', hash('sha256', $key))->first();
     }
 
     /**

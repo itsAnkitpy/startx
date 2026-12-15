@@ -11,6 +11,7 @@ use App\Notifications\TryingAgain;
 use App\Notifications\Wording;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -46,6 +47,9 @@ final class Outbox
     public const OpenATicket = 'ticket.create';
 
     public const CloseATicket = 'ticket.close';
+
+    /** On a new ticket raised as a step opens: the helpdesk closing it approves that step (step 3). */
+    public const ApprovesWhenClosed = 'approves_when_closed';
 
     /** Seconds a tool has to answer one call. */
     private const SecondsToAnswer = 15;
@@ -120,7 +124,8 @@ final class Outbox
         }
 
         $this->save($case, $step, $type, $connection->getKey(), $verb, $words,
-            $verb === self::Post ? ['text' => $words] : ['title' => $words, 'details' => $filledIn('details')]);
+            $verb === self::Post ? ['text' => $words] : ['title' => $words, 'details' => $filledIn('details')],
+            approvesWhenClosed: $verb === self::OpenATicket && $type === 'step.opened' && ($action[self::ApprovesWhenClosed] ?? false) === true);
     }
 
     /**
@@ -157,7 +162,8 @@ final class Outbox
     }
 
     /**
-     * Every ticket opened on this case that no close is owed for yet, oldest first.
+     * Every ticket opened on this case that no close is owed for yet, and that its helpdesk has
+     * not told us is closed (step 3), oldest first.
      *
      * @return Builder<IntegrationAttempt>
      */
@@ -166,6 +172,7 @@ final class Outbox
         return IntegrationAttempt::query()
             ->where('case_id', $case->getKey())
             ->where('verb', self::OpenATicket)
+            ->whereNull('closed_in_helpdesk_at')
             ->whereDoesntHave('closedBy')
             ->orderBy('id');
     }
@@ -175,8 +182,9 @@ final class Outbox
      * the tool is sent: that is laid out at each try, and may carry the sign-in.
      *
      * @param  array<string, string>  $words
+     * @param  bool  $approvesWhenClosed  a new ticket raised as its step opens, which the step waits on (step 3)
      */
-    private function save(ProcessCase $case, ProcessStep $step, string $type, int $connection, string $verb, string $message, array $words, ?int $closes = null): void
+    private function save(ProcessCase $case, ProcessStep $step, string $type, int $connection, string $verb, string $message, array $words, ?int $closes = null, bool $approvesWhenClosed = false): void
     {
         (new IntegrationAttempt)->forceFill([
             'case_id' => $case->getKey(),
@@ -184,6 +192,7 @@ final class Outbox
             'connection_id' => $connection,
             'verb' => $verb,
             'closes_attempt_id' => $closes,
+            'approves_when_closed' => $approvesWhenClosed,
             'idempotency_key' => (string) Str::uuid(),
             'message' => $message,
             'request_payload' => [
@@ -197,6 +206,49 @@ final class Outbox
             ],
             'status' => IntegrationAttempt::Waiting,
         ])->save();
+    }
+
+    /**
+     * The tickets with this number that this helpdesk opened (step 3), oldest first, without
+     * their cases: the engine holds those still before reading them.
+     *
+     * @return Collection<int, IntegrationAttempt>
+     */
+    public function ticketsNumbered(IntegrationConnection $helpdesk, string $number): Collection
+    {
+        // ponytail: no index on the number; a company's calls are few. Add one beside the
+        // connection if a helpdesk's call comes back slow.
+        return IntegrationAttempt::query()
+            ->where('connection_id', $helpdesk->getKey())
+            ->where('verb', self::OpenATicket)
+            ->where('ticket_number', $number)
+            ->orderBy('id')
+            ->get();
+    }
+
+    /**
+     * Whether a closed ticket approves its step now (step 3): raised as the step opened by an
+     * action saying `"approves_when_closed": true`, which the ticket's own row keeps, the newest
+     * such ticket that step raised on its case through this helpdesk, and the step still waiting.
+     *
+     * A heads-up ticket, one raised as the step finished, one from before a send-back reopened
+     * the step, and one whose step or case is already done are each a close with nothing to do:
+     * our own close of it calling back, a withdrawn exit's tickets, and the helpdesk's own
+     * repeats among them.
+     */
+    public function isWaitedOn(IntegrationAttempt $ticket): bool
+    {
+        // ponytail: a step raising two tickets to wait on in one helpdesk as it opens waits only
+        // on the newer. Tell one opening's tickets apart if a step ever needs both.
+        return $ticket->approves_when_closed
+            && ! IntegrationAttempt::query()
+                ->where('case_id', $ticket->case_id)
+                ->where('step_sequence', $ticket->step_sequence)
+                ->where('connection_id', $ticket->connection_id)
+                ->where('approves_when_closed', true)
+                ->where('id', '>', $ticket->getKey())
+                ->exists()
+            && (new AvailableSteps)->for($ticket->case)->contains(fn (AvailableStep $waiting): bool => $waiting->step->sequence === $ticket->step_sequence);
     }
 
     /**

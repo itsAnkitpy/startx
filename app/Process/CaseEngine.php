@@ -7,6 +7,8 @@ use App\Models\CaseEvent;
 use App\Models\CaseStep;
 use App\Models\EmployeeAsset;
 use App\Models\EmploymentRecord;
+use App\Models\IntegrationAttempt;
+use App\Models\IntegrationConnection;
 use App\Models\IssuedDocument;
 use App\Models\LetterSetup;
 use App\Models\Office;
@@ -24,6 +26,7 @@ use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -845,6 +848,108 @@ final class CaseEngine
             $this->tellWhatTheAnswerMoved($link->case, $step, $outcome, (string) ($answered['name'] ?? ''), null, $reason, $target);
 
             return $attempt;
+        });
+    }
+
+    /**
+     * Approve the step a company's helpdesk has just closed the ticket of (module 11 step 3).
+     *
+     * **The key found the helpdesk inside the company the address names, and only its own
+     * tickets are looked at,** so nothing here can reach another company's cases or another
+     * helpdesk's tickets. Which ticket a close answers is {@see Outbox::isWaitedOn()}: only one
+     * raised to wait on, its step's newest, the step still open. A close with nothing to do
+     * does nothing and says so, as a success, because a helpdesk sends a failed call again.
+     *
+     * **A closed ticket only approves, and only a step that needs nothing more.** Not one
+     * answered through a link, issuing letters, not offering approval or asking any question,
+     * and not one on hold, which is a person's argument a closed ticket does not settle.
+     * Somebody who picked the step up has it approved on their row, as the work they took on
+     * is done; the history names the helpdesk.
+     *
+     * The answer is recorded against the helpdesk, never a person, as a link's is.
+     *
+     * @return string what was done, for the helpdesk's own log
+     */
+    public function decideForAClosedTicket(IntegrationConnection $helpdesk, string $number): string
+    {
+        return DB::transaction(function () use ($helpdesk, $number): string {
+            $outbox = new Outbox;
+            $tickets = $outbox->ticketsNumbered($helpdesk, $number);
+
+            if ($tickets->isEmpty()) {
+                throw ProcessRefused::noTicketNumbered($helpdesk->name, $number);
+            }
+
+            // Their cases are held before anything is read off them, so a send-back raising a
+            // newer ticket, or the helpdesk sending this close twice at once, is read after
+            // this call and not beside it, and the repeat finds nothing to do.
+            ProcessCase::query()->whereKey($tickets->pluck('case_id')->unique())->orderBy('id')->lockForUpdate()->get();
+            $tickets->load('case');
+
+            $waitedOn = $tickets->filter(fn (IntegrationAttempt $ticket): bool => $outbox->isWaitedOn($ticket));
+
+            if ($waitedOn->isEmpty()) {
+                return "Nothing to do: no step is waiting on ticket {$number}.";
+            }
+
+            if ($waitedOn->count() > 1) {
+                throw ProcessRefused::thatTicketIsOnMoreThanOneStep($number);
+            }
+
+            $ticket = $waitedOn->sole();
+            $case = $ticket->case;
+            $available = $this->availableStepOrRefuse($case, (int) $ticket->step_sequence);
+            $step = $available->step;
+            $attempt = $available->attempt;
+
+            // A ticket answers no question, so a step that asks any is its people's, and no
+            // box, equipment tick or settlement figure is ever filed empty by a helpdesk. The
+            // step creating the person always asks for their work email, so it is one of them.
+            if ($this->assignees->isForSomebodyWithNoAccount($step)
+                || $step->issues() !== []
+                || ! in_array('approved', (array) $step->allowed_outcomes, true)
+                || (new StepForm)->fields($step)->isNotEmpty()) {
+                throw ProcessRefused::aClosedTicketCannotApprove($step->name);
+            }
+
+            if ($attempt?->outcome === 'held') {
+                throw ProcessRefused::aClosedTicketDoesNotEndAHold($step->name);
+            }
+
+            // The step coming round again after a send-back: its old row is replaced, as on
+            // every other door.
+            if ($attempt?->outcome !== null) {
+                $attempt->forceFill(['superseded_at' => now()])->save();
+                $attempt = null;
+            }
+
+            $answeredBy = ['name' => $helpdesk->name, 'connection' => $helpdesk->getKey(), 'ticket' => $number];
+
+            $attempt ??= CaseStep::create([
+                'case_id' => $case->getKey(),
+                'sequence' => $step->sequence,
+                'external_assignee' => Arr::only($answeredBy, ['name', 'connection']),
+            ]);
+
+            $attempt->outcome = 'approved';
+            $attempt->acted_at = now();
+            $attempt->save();
+
+            // Closed in the helpdesk, so nothing later, a withdrawal included, sends it a close.
+            $ticket->forceFill(['closed_in_helpdesk_at' => now()])->save();
+
+            $this->record($case, 'step_acted', null, [
+                'step' => $step->name,
+                'sequence' => $step->sequence,
+                'outcome' => 'approved',
+                'answered_by' => $answeredBy,
+            ]);
+
+            $this->closeIfNothingIsOutstanding($case, null);
+
+            $this->tellWhatTheAnswerMoved($case, $step, 'approved', $helpdesk->name, null);
+
+            return "Approved {$step->name} on #{$case->number}.";
         });
     }
 

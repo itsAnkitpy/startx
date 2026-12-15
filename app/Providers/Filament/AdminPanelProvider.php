@@ -6,6 +6,7 @@ use App\Filament\Auth\EditProfile;
 use App\Filament\Auth\Login;
 use App\Filament\Auth\RequestPasswordReset;
 use App\Filament\Auth\ResetPassword;
+use Filament\Enums\ThemeMode;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -13,6 +14,7 @@ use Filament\Http\Middleware\DispatchServingFilamentEvent;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
+use Filament\View\PanelsRenderHook;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -39,11 +41,15 @@ class AdminPanelProvider extends PanelProvider
             ->brandName('StartX')
             ->favicon(asset('favicon.svg'))
 
-            // The sign-in page is a dark design, and it is the one page in the panel
-            // nobody has chosen a theme for yet. Forcing dark there puts the class on the
-            // document from the server, so there is no pale flash before Filament's own
-            // scripts run. Everywhere else the person's own choice still decides.
-            ->darkMode(isForced: fn (): bool => request()->routeIs('filament.admin.auth.login'))
+            // Light until a person picks otherwise from their own menu.
+            ->defaultThemeMode(ThemeMode::Light)
+            // The sign-in page is a dark design. Its class is set first thing in the head,
+            // so there is no pale flash, and not by forcing dark mode: Filament saves a
+            // forced dark as the person's own choice, which then opened every page dark
+            // after signing in. The page's own Alpine line keeps it dark from there.
+            ->renderHook(PanelsRenderHook::HEAD_START, fn (): string => '<script>document.documentElement.classList.add("dark")</script>', scopes: Login::class)
+            // Folds the menu down to its icons, for more room on wide tables.
+            ->sidebarCollapsibleOnDesktop()
 
             // Filament's own documentation is explicit that a missing policy, or a
             // missing method on one, *grants* access — it assumes authorization has not

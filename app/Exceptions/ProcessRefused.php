@@ -1053,4 +1053,33 @@ class ProcessRefused extends RuntimeException
     {
         return new self("{$item} is not free, so it stays on the list. Mark it returned first, or untick it on the onboarding.");
     }
+
+    /*
+    | A helpdesk saying a ticket is closed (module 11 step 3). Each sentence goes back to the
+    | helpdesk, which keeps it in its own log of what it sent, for the company's IT person.
+    */
+
+    /** A number this helpdesk was never given back by us, such as Freshservice's "INC-4512". */
+    public static function noTicketNumbered(string $helpdesk, string $number): self
+    {
+        return new self("No ticket {$number} was raised through {$helpdesk}. Send the ticket's number as {$helpdesk} gave it when the ticket was raised, such as 4512 rather than INC-4512.");
+    }
+
+    /** The same number on two steps still waiting, which only one of them can mean. */
+    public static function thatTicketIsOnMoreThanOneStep(string $number): self
+    {
+        return new self("Ticket {$number} is on more than one step still waiting, so nothing was approved. Answer them in StartX.");
+    }
+
+    /** A step a closed ticket cannot finish: one it does not offer approval on, or one needing more than that. */
+    public static function aClosedTicketCannotApprove(string $step): self
+    {
+        return new self("A closed ticket cannot approve [{$step}]. Its people answer it in StartX.");
+    }
+
+    /** A step somebody has put on hold, which is their argument and not the ticket's. */
+    public static function aClosedTicketDoesNotEndAHold(string $step): self
+    {
+        return new self("[{$step}] is on hold, so the closed ticket did not approve it. Its people answer it in StartX.");
+    }
 }

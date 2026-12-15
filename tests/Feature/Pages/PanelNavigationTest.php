@@ -61,3 +61,31 @@ it('sorts the menu into what you do and how the company is set up, in that order
         // first screen is where everybody lands.
         ->assertSeeInOrder(['Your work', 'My queue', 'Company setup', 'Settings']);
 });
+
+/*
+| The sign-in pages are a dark design, and everything after them opens light until a person
+| picks otherwise. Filament saves a forced dark mode as the person's own choice, so a sign-in
+| page made dark by forcing it opened every page after it dark.
+*/
+it('opens light after signing in, without the dark sign-in page saving dark as the choice', function () {
+    $this->get('http://meridian.localhost/admin/login')
+        ->assertOk()
+        ->assertSee('document.documentElement.classList.add("dark")', escape: false)
+        ->assertDontSee("localStorage.setItem('theme', 'dark')", escape: false);
+
+    $chandni = TenantContext::run($this->meridian, fn () => meridianPerson('chandni'));
+
+    $this->actingAs($chandni)
+        ->get('http://meridian.localhost/admin/my-queue')
+        ->assertOk()
+        ->assertSee("localStorage.getItem('theme') ?? 'light'", escape: false)
+        ->assertDontSee('document.documentElement.classList.add("dark")', escape: false);
+});
+
+// Filament readies one panel per test, so our own area's sign-in is asked for on its own.
+it('keeps the sign-in page of our own area dark without saving dark as the choice', function () {
+    $this->get('http://localhost/platform/login')
+        ->assertOk()
+        ->assertSee('document.documentElement.classList.add("dark")', escape: false)
+        ->assertDontSee("localStorage.setItem('theme', 'dark')", escape: false);
+});

@@ -3,6 +3,7 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Platform\Auth\Login;
+use Filament\Enums\ThemeMode;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -10,6 +11,7 @@ use Filament\Http\Middleware\DispatchServingFilamentEvent;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
+use Filament\View\PanelsRenderHook;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -43,7 +45,10 @@ class PlatformPanelProvider extends PanelProvider
             ->login(Login::class)
             ->brandName('StartX Platform')
             ->favicon(asset('favicon.svg'))
-            ->darkMode(isForced: fn (): bool => request()->routeIs('filament.platform.auth.login'))
+            // As in the client area: light by default, and the dark sign-in page marked
+            // without saving dark as the person's choice.
+            ->defaultThemeMode(ThemeMode::Light)
+            ->renderHook(PanelsRenderHook::HEAD_START, fn (): string => '<script>document.documentElement.classList.add("dark")</script>', scopes: Login::class)
             ->colors([
                 'primary' => Color::hex('#6E88FF'),
             ])
