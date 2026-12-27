@@ -156,7 +156,7 @@ it('refuses to make the same mistake live a second time', function () {
     // The other half of it: the draft carrying the same mistake is refused, and the
     // refusal names the step and lists the questions the process really does ask.
     $this->artisan('process:publish', ['key' => 'exit_with_the_mistake', '--tenant' => MeridianSeeder::Slug])
-        ->expectsOutputToContain('which no form on this process asks')
+        ->expectsOutputToContain('which no step in this process asks')
         ->assertFailed();
 
     TenantContext::run($this->meridian, function () {

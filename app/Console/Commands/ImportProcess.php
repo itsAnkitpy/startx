@@ -136,10 +136,9 @@ class ImportProcess extends Command
     /**
      * The client's live form of that name, which is the only version a step may point at.
      *
-     * A draft can still be edited, so a step pointing at one would ask whatever the draft
-     * says on the day — which is what publishing already refuses for a process built on
-     * the screen. Refusing it here as well means a typed file cannot arrive in a state the
-     * screen would not have let anybody build.
+     * A draft's questions belong to the process they are being written for and go live with
+     * it (module 12, proposal 12). A step in a file pointing at them would make half-written
+     * questions live early, with a process they were not written for.
      */
     private function theLiveFormCalled(string $key): int
     {

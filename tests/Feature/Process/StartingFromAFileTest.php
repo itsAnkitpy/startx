@@ -266,7 +266,7 @@ it('reads Yes or No, leaves out what a cell cannot answer, and counts only the l
 
         $draft = (new Onboarding)->process()->draftNextVersion();
         $draft->steps()->where('sequence', 1)->update(['form_definition_id' => $form->getKey()]);
-        $draft->publish();
+        liveSinceBeforeTheLockedList($draft);
 
         expect((new CandidateSheet)->columns((new Onboarding)->process()->steps->first())->pluck('label')->all())
             ->toBe(['First name', 'Personal email', 'Phone', 'Relocating?', 'Previous city']);
@@ -301,7 +301,7 @@ it('reads Yes or No, leaves out what a cell cannot answer, and counts only the l
 
         $draft = (new Onboarding)->process()->draftNextVersion();
         $draft->steps()->where('sequence', 1)->update(['form_definition_id' => $withResume->getKey()]);
-        $draft->publish();
+        liveSinceBeforeTheLockedList($draft);
 
         uploadedBy(whoMayHire('anjali'), $request, "First name\r\nFarah")
             ->assertNotified("The onboarding's first step asks for Resume, which a file cannot carry, so start these candidates one at a time.");

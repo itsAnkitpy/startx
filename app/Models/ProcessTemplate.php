@@ -9,6 +9,7 @@ use Database\Factories\ProcessTemplateFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
 
@@ -29,7 +30,8 @@ use Illuminate\Support\Facades\DB;
  * `version` and `status` are deliberately absent from what a form may fill. Both are
  * the engine's own answers — the version comes from counting what already exists, and
  * the status changes only by going live or being retired, each of which is an act with
- * checks behind it. The same reason a case's closing date is not fillable either.
+ * checks behind it. Who made it live and when are written by that same act. The same reason
+ * a case's closing date is not fillable either.
  */
 #[Fillable(['key', 'name', 'subject_kind'])]
 class ProcessTemplate extends Model
@@ -67,6 +69,7 @@ class ProcessTemplate extends Model
     {
         return [
             'version' => 'integer',
+            'made_live_at' => 'immutable_datetime',
         ];
     }
 
@@ -80,9 +83,18 @@ class ProcessTemplate extends Model
         return $this->hasMany(ProcessCase::class, 'template_id');
     }
 
+    /** Whoever pressed "Make live". Nobody on one our own command or seeder made live. */
+    public function madeLiveBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'made_live_by');
+    }
+
     /**
-     * Make this version live: check it is fit to run, retire the version it replaces,
-     * and freeze its steps for good.
+     * Make this version live: check it is fit to run, make its draft questions live with it,
+     * retire the version it replaces, and freeze its steps for good.
+     *
+     * **The questions go with it** (module 12, proposal 12). A step could otherwise go live
+     * waiting for an answer nobody is asked for yet. All of it or none of it.
      *
      * The freeze itself is not done here — the database refuses a change to a live
      * version's steps, because the whole protection a running case has is that the
@@ -93,19 +105,28 @@ class ProcessTemplate extends Model
      * withdrawn. One process has one live version, enforced by the database, so the
      * previous one is retired before this one is made live rather than after.
      */
-    public function publish(): void
+    public function publish(?User $by = null): void
     {
-        if ($this->status !== self::Draft) {
-            throw ProcessRefused::onlyADraftGoesLive($this->name, $this->version, $this->status);
-        }
+        DB::transaction(function () use ($by): void {
+            // Read under a lock rather than off this copy, so of two people pressing the
+            // button together the second is refused instead of recorded over the first.
+            $status = (string) static::query()->whereKey($this->getKey())->lockForUpdate()->value('status');
 
-        $problems = (new PublishCheck($this))->problems();
+            if ($status !== self::Draft) {
+                throw ProcessRefused::onlyADraftGoesLive($this->name, $this->version, $status);
+            }
 
-        if ($problems !== []) {
-            throw ProcessRefused::cannotPublish($this->name, $this->version, $problems);
-        }
+            $problems = (new PublishCheck($this))->problems();
 
-        DB::transaction(function (): void {
+            if ($problems !== []) {
+                throw ProcessRefused::cannotPublish($this->name, $this->version, $problems);
+            }
+
+            $this->steps->pluck('form')->filter()
+                ->where('status', FormDefinition::Draft)
+                ->unique(fn (FormDefinition $form): int => (int) $form->getKey())
+                ->each(fn (FormDefinition $form) => $form->publish());
+
             static::query()
                 ->where('key', $this->key)
                 ->where('status', self::Published)
@@ -113,6 +134,8 @@ class ProcessTemplate extends Model
                 ->update(['status' => self::Archived]);
 
             $this->status = self::Published;
+            $this->made_live_at = now();
+            $this->made_live_by = $by?->getKey();
             $this->save();
         });
     }
@@ -147,7 +170,7 @@ class ProcessTemplate extends Model
             // Copied rather than listed column by column, the same way the steps below
             // are, so a column added to this table later carries into the next version
             // instead of quietly not.
-            $draft = $this->replicate(['tenant_id']);
+            $draft = $this->replicate(['tenant_id', 'made_live_at', 'made_live_by']);
             $draft->version = (int) static::query()->where('key', $this->key)->max('version') + 1;
             $draft->status = self::Draft;
             $draft->save();

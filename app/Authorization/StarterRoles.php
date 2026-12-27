@@ -69,6 +69,23 @@ class StarterRoles
                     Permission::ViewOrgUnit,
                 ],
             ],
+            // The three below are who the ready-made processes wait on (module 12 step 1).
+            // They carry no actions: approving a step is whose job it is, not a granted one.
+            'it' => [
+                'name' => 'IT',
+                'description' => 'Gets laptops and accounts ready for somebody joining, and clears them when somebody leaves.',
+                'permissions' => [],
+            ],
+            'admin' => [
+                'name' => 'Admin',
+                'description' => 'ID cards, keys and the office. Not the Administrator role, which runs StartX.',
+                'permissions' => [],
+            ],
+            'director' => [
+                'name' => 'Director',
+                'description' => 'Approves a hire over the salary limit in your settings, or one that is not in the budget.',
+                'permissions' => [],
+            ],
             Role::EmployeeKey => [
                 'name' => 'Employee',
                 'description' => 'Their own record and their own requests. Seeing your own details is not a granted action.',

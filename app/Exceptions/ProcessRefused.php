@@ -93,10 +93,10 @@ class ProcessRefused extends RuntimeException
      * A form with nothing on it would let a step claim to ask something and ask nothing,
      * and the step would then close on a decision nobody had to justify.
      */
-    public static function aFormWithNoQuestionsCannotGoLive(string $name, int $version): self
+    public static function aFormWithNoQuestionsCannotGoLive(string $name): self
     {
         return new self(
-            "The form [{$name}] version {$version} has no questions on it yet, so there is "
+            "The form \"{$name}\" has no questions on it yet, so there is "
             .'nothing for a step to ask.'
         );
     }
@@ -155,7 +155,7 @@ class ProcessRefused extends RuntimeException
     public static function aQuestionWithNoChoicesCannotGoLive(string $name, array $questions): self
     {
         return new self(
-            "The form [{$name}] asks ".implode(', ', $questions).' as a list to choose from, and no '
+            "The form \"{$name}\" asks ".implode(', ', $questions).' as a list to choose from, and no '
             .'choices have been written on it, so there would be nothing for anybody to pick.'
         );
     }

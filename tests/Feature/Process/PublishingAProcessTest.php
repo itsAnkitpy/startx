@@ -219,9 +219,9 @@ it('lets two different processes each be live', function () {
     TenantContext::run($this->meridian, function () {
         meridiansExitDraft()->publish();
 
-        $onboarding = ProcessTemplate::factory()->named('onboarding', 'Onboarding')->about('candidate')->create();
-        ProcessStep::factory()->of($onboarding)->at(1, 1)->named('Collect details')->external()->create();
-        $onboarding->publish();
+        $joining = ProcessTemplate::factory()->named('joining', 'Joining')->about('candidate')->create();
+        ProcessStep::factory()->of($joining)->at(1, 1)->named('Collect details')->external()->create();
+        $joining->publish();
 
         expect(ProcessTemplate::query()->where('status', ProcessTemplate::Published)->count())->toBe(2);
     });
@@ -362,7 +362,7 @@ it('refuses an exit that would ask HR to close it before the manager has seen it
     });
 })->throws(
     ProcessRefused::class,
-    'Step 2 "HR close" is in group 1, so it runs before Step 1 "Manager approval" in group 2'
+    'Step 2 "HR close" would run before Step 1 "Manager approval", which is listed above it'
 );
 
 it('lets steps written side by side share one group', function () {
@@ -512,9 +512,9 @@ it('refuses an operator and a source outside the allowed list', function () {
         ]);
 
         expect(fn () => $exit->publish())
-            ->toThrow(ProcessRefused::class, 'which is not something a condition can ask about')
+            ->toThrow(ProcessRefused::class, 'A condition can only ask about an earlier answer or about the person the case is for')
             ->and(fn () => $exit->publish())
-            ->toThrow(ProcessRefused::class, '[contains], which is not one of');
+            ->toThrow(ProcessRefused::class, 'compares in a way this product does not have: "contains"');
     });
 });
 
@@ -536,8 +536,8 @@ it('names every problem at once rather than the first', function () {
         } catch (ProcessRefused $refused) {
             expect($refused->getMessage())
                 ->toContain('asks about the person this process is about')
-                ->toContain('does not say which field it is about')
-                ->toContain('[sounds_like], which is not one of')
+                ->toContain('does not say what it is about')
+                ->toContain('compares in a way this product does not have: "sounds_like"')
                 ->and(substr_count($refused->getMessage(), "\n  - "))->toBe(3);
 
             return;
@@ -586,7 +586,7 @@ it('refuses a step asking whether a field was answered and comparing it as well'
 
         $exit->publish();
     });
-})->throws(ProcessRefused::class, 'asking only whether a field was answered');
+})->throws(ProcessRefused::class, 'asking only whether a question was answered');
 
 it('refuses a larger-than comparison against a figure typed as words', function () {
     // The same failure as the text-setting test above, arriving through the other door.
@@ -604,7 +604,7 @@ it('refuses a larger-than comparison against a figure typed as words', function 
 
         $hiring->publish();
     });
-})->throws(ProcessRefused::class, 'compares with [>] against [fifteen lakh], which is not a number');
+})->throws(ProcessRefused::class, 'asks whether something is more than "fifteen lakh", which is not a number');
 
 it('allows that comparison once the figure is written as a number', function () {
     TenantContext::run($this->meridian, function () {
@@ -652,7 +652,7 @@ it('refuses a step opening on an answer no form on the process collects', functi
 
         $exit->publish();
     });
-})->throws(ProcessRefused::class, 'which no form on this process asks');
+})->throws(ProcessRefused::class, 'which no step in this process asks');
 
 it('refuses a step opening on an answer collected beside it', function () {
     TenantContext::run($this->meridian, function () {
@@ -867,7 +867,7 @@ it('refuses an is-one-of comparison against a single value rather than a list', 
         ]);
 
         expect(fn () => $exit->publish())
-            ->toThrow(ProcessRefused::class, 'compares with [in] against [7], which is not a list of values')
+            ->toThrow(ProcessRefused::class, 'asks whether something is one of "7", which is not a list of values')
             ->and(fn () => $exit->publish())
             ->toThrow(ProcessRefused::class, 'holds a single value rather than a list of them');
     });
@@ -903,7 +903,7 @@ it('checks the steps as they are now, not as a screen last listed them', functio
 
         $exit->publish();
     });
-})->throws(ProcessRefused::class, 'Step 4 "Director approval" has a condition about [nowhere]');
+})->throws(ProcessRefused::class, 'Step 4 "Director approval" has a condition about "nowhere"');
 
 it('sees steps added after an empty list was loaded', function () {
     // The mirror of the case above: publishing used to refuse a process that does have

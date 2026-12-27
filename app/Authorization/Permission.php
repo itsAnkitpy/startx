@@ -180,6 +180,16 @@ final class Permission
     public const ManageConnections = 'manage_connections';
 
     /**
+     * Changing the company's own processes and making them live (module 12 step 1).
+     *
+     * Apart from using them, which needs no action at all: most of HR runs cases every day
+     * and should not be able to take an approval out of an exit. Asked over the whole
+     * company, because there is one exit for every branch. Only the Administrator role
+     * starts with it.
+     */
+    public const ChangeProcesses = 'change_processes';
+
+    /**
      * The same actions, in the words a client reads on the roles screen, grouped by the
      * thing each one is about.
      *
@@ -315,6 +325,10 @@ final class Permission
                     self::ManageConnections => [
                         'label' => 'Connect your other tools',
                         'description' => 'The Slack or Teams channels, helpdesks and other tools your steps send to, the web address each one is reached at, and how a helpdesk signs in. These are secrets: anybody who has them can post in your channel or open tickets in your helpdesk. One connection serves every branch, so this one only counts when it covers your whole company.',
+                    ],
+                    self::ChangeProcesses => [
+                        'label' => 'Change your processes',
+                        'description' => 'The steps your exits, onboardings and hiring requests go through, and making them live. Running a case needs nothing from here. There is one of each process for every branch, so this one only counts when it covers your whole company.',
                     ],
                 ],
             ],

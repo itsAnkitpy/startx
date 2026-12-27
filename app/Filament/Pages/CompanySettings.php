@@ -74,6 +74,18 @@ class CompanySettings extends Page
             && app(PermissionResolver::class)->allows($person, Permission::ManageSettings);
     }
 
+    /**
+     * Everybody who could be the person a setting names. Also offered where a process is made
+     * live with nobody chosen to pick up its steps (module 12 step 1).
+     *
+     * @return array<int, string>
+     */
+    public static function whoCanSignIn(): array
+    {
+        return User::query()->where('active', true)->whereNotNull('work_email')->orderBy('first_name')->get()
+            ->mapWithKeys(fn (User $person): array => [$person->getKey() => $person->name])->all();
+    }
+
     public function mount(): void
     {
         $settings = app(Settings::class);
@@ -150,8 +162,7 @@ class CompanySettings extends Page
             // chosen is no longer offered, so saving asks for somebody else rather than
             // keeping them (module 10.2, P2).
             'person' => Select::make($declaration->key)
-                ->options(fn (): array => User::query()->where('active', true)->whereNotNull('work_email')->orderBy('first_name')->get()
-                    ->mapWithKeys(fn (User $person): array => [$person->getKey() => $person->name])->all())
+                ->options(self::whoCanSignIn(...))
                 ->searchable()
                 ->validationMessages(['in' => 'That person can no longer sign in. Choose somebody else, or clear the box.']),
         };

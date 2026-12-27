@@ -25,6 +25,10 @@ use Illuminate\Support\Collection;
  *
  * Every problem is reported together rather than the first one found, for the reason
  * given on {@see ProcessRefused::cannotPublish}.
+ *
+ * Written for the HR administrator reading them on the Processes screen (module 12 step 1),
+ * so no sentence here names a group number or an operator of ours. A key is named only where
+ * the question or setting it stood for is gone, because nothing else is left to call it by.
  */
 final readonly class PublishCheck
 {
@@ -43,7 +47,7 @@ final readonly class PublishCheck
     private const ListOperators = Comparison::AgainstAList;
 
     /**
-     * How each declared kind of client setting reads in a refusal. Only the kinds that
+     * How each declared kind of company setting reads in a refusal. Only the kinds that
      * hold no number are here, because the one refusal that names a kind is the one for a
      * setting a "greater than" cannot be written against.
      */
@@ -94,9 +98,70 @@ final readonly class PublishCheck
         $asked = $this->questionsThisProcessAsks($steps);
 
         return array_merge(
+            $this->problemsWithWhatCannotBeLeftOut($steps),
             $this->problemsWithTheOrderTheyRunIn($steps),
             $steps->flatMap(fn (ProcessStep $step) => $this->problemsWithStep($step, $asked))->all(),
         );
+    }
+
+    /**
+     * The few steps and questions this product reads by name, which a company may reword and
+     * never leave out (module 12, proposal 13). An onboarding without "Create the employee"
+     * would finish with nobody created and nothing saying so. Nothing on an exit is locked.
+     *
+     * Only asked of a draft. {@see CaseHistory} asks this check about versions already live, to
+     * tell a step skipped on purpose from one nobody could reach, and this says neither.
+     *
+     * @param  Collection<int, ProcessStep>  $steps
+     * @return list<string>
+     */
+    private function problemsWithWhatCannotBeLeftOut(Collection $steps): array
+    {
+        $locked = Onboarding::AskedOnTheFirstStep[$this->template->key] ?? [];
+
+        if ($this->template->status !== ProcessTemplate::Draft || $locked === []) {
+            return [];
+        }
+
+        $first = $steps->first();
+        $alwaysAsked = ($first->form?->fields ?? collect())
+            ->filter(fn (FormField $field): bool => $field->required && ($field->visible_if ?? []) === [])
+            ->pluck('key')
+            ->all();
+
+        $problems = [];
+
+        // Skipped on some cases, the first step asks nothing on them.
+        if (array_filter((array) $first->open_conditions) !== []) {
+            $problems[] = $this->at($first).' has to open on every case, because StartX uses its answers later.';
+        }
+
+        foreach (array_diff_key($locked, array_flip($alwaysAsked)) as $question) {
+            $problems[] = $this->at($first)." has to ask \"{$question}\" on every case and need an answer, because StartX "
+                .'uses it later. You can reword the question.';
+        }
+
+        if ($this->template->key !== Onboarding::Process) {
+            return $problems;
+        }
+
+        if (($first->assignee_rule['kind'] ?? null) !== 'initiator') {
+            $problems[] = $this->at($first).' has to be done by whoever starts the onboarding.';
+        }
+
+        $creates = $steps->first(fn (ProcessStep $step): bool => $step->createsThePerson());
+
+        if ($creates !== null && array_filter((array) $creates->open_conditions) !== []) {
+            $problems[] = $this->at($creates).' creates the employee, so it has to open on every onboarding. Skipped, '
+                .'the onboarding would finish with nobody added.';
+        }
+
+        if ($creates === null) {
+            $problems[] = 'An onboarding has to end with a step that creates the employee. Without it, it would '
+                .'finish with nobody added.';
+        }
+
+        return $problems;
     }
 
     /**
@@ -108,8 +173,8 @@ final readonly class PublishCheck
      * on the process — not only on the step's own form. That is what makes the whole
      * process, rather than one form, the right thing to check against.
      *
-     * A step pointing at a draft or replaced form still counts its questions. That
-     * pointer is refused on its own elsewhere, and leaving the questions out would add a
+     * A step pointing at a replaced form still counts its questions. That pointer is
+     * refused on its own elsewhere, and leaving the questions out would add a
      * second refusal saying the question does not exist when it plainly does.
      *
      * @param  Collection<int, ProcessStep>  $steps
@@ -157,10 +222,8 @@ final readonly class PublishCheck
         // Read in the order the client wrote them, which is what the relation orders by.
         foreach ($steps as $step) {
             if ($previous !== null && $step->group_no < $previous->group_no) {
-                $problems[] = $this->at($step).' is in group '.$step->group_no.', so it runs before '
-                    .$this->at($previous).' in group '.$previous->group_no.', which is written above it. '
-                    .'Steps run in the order they are listed, and a step shares its group with whatever '
-                    .'runs beside it rather than going back to an earlier one.';
+                $problems[] = $this->at($step).' would run before '.$this->at($previous).', which is listed above it. '
+                    .'Steps run in the order they are listed, or at the same time as the step above.';
             }
 
             $previous = $step;
@@ -237,7 +300,7 @@ final readonly class PublishCheck
         // Only the offer is answered on a step of its own: the database takes an accept or a
         // decline on no other kind, and a name it does not know at all has nothing to show.
         if ($kind !== IssuedDocument::OfferLetter) {
-            return [$this->at($step)." answers \"{$kind}\", and the offer letter is the only document a step can answer."];
+            return [$this->at($step).' answers a document other than the offer letter, and the offer letter is the only document a step can answer.'];
         }
 
         $problems = [];
@@ -255,8 +318,8 @@ final readonly class PublishCheck
         }
 
         if (array_diff((array) $step->allowed_outcomes, ['approved', 'sent_back']) !== []) {
-            $problems[] = $this->at($step)." answers the {$name}, so it offers only accepting it (approved) "
-                .'and declining it (sent back).';
+            $problems[] = $this->at($step)." answers the {$name}, so it offers only accepting it "
+                .'and declining it.';
         }
 
         return $problems;
@@ -285,7 +348,7 @@ final readonly class PublishCheck
             // never creates the person, so the onboarding would close with nobody created.
             (new AssigneeResolver)->isForSomebodyWithNoAccount($step) ? $at.'which only an employee can answer, not a link.' : null,
             ! ($step->form?->fields ?? collect())->contains('key', NewEmployee::WorkEmail)
-                ? $at.'so it asks "'.NewEmployee::WorkEmail.'", the address they will sign in with.' : null,
+                ? $at.'so it has to ask for their work email, the address they will sign in with.' : null,
             $this->template->steps->contains(fn (ProcessStep $other): bool => $other->isNot($step) && $other->group_no >= $step->group_no)
                 ? $at.'so it runs last and on its own.' : null,
         ]));
@@ -316,7 +379,7 @@ final readonly class PublishCheck
         return array_values(array_filter([
             $this->template->subject_kind !== 'candidate' ? $at.'which only an onboarding can do.' : null,
             ! is_string($role) ? $at.'so a role holds it: the step offers the free equipment that role keeps.' : null,
-            $sameRole !== null ? $at.'as '.$this->at($sameRole)." does, and both are held by the role \"{$role}\". "
+            $sameRole !== null ? $at.'as '.$this->at($sameRole).' does, and the same role holds both. '
                 .'Ask for it on one of them: answering one would free what the other set aside.' : null,
         ]));
     }
@@ -350,7 +413,7 @@ final readonly class PublishCheck
     }
 
     /**
-     * A step asking questions that can still be changed underneath it.
+     * A step asking questions that could not go live, or have been replaced since.
      *
      * The only protection a closed step has is that the questions it asked cannot change,
      * and that protection *is* the form being live: the database refuses a change to a
@@ -358,10 +421,8 @@ final readonly class PublishCheck
      * of a draft. So a live process whose step points at a draft has no protection at
      * all — Chandni answers the finance clearance in March, Anjali renames and removes
      * questions on the draft in April, and the answers on Anjali's closed exit are now
-     * filed against questions nobody was ever asked.
-     *
-     * Invisible in the same way everything else here is: nothing errors and no screen is
-     * missing. The step asks the draft's questions of the day, whatever they are.
+     * filed against questions nobody was ever asked. So a draft form is made live in the same
+     * act as the process, and is checked here for whatever would stop it.
      *
      * @return list<string>
      */
@@ -377,13 +438,18 @@ final readonly class PublishCheck
             return [];
         }
 
-        $problems = match ($form->status) {
-            FormDefinition::Published => [],
-            FormDefinition::Draft => [$this->at($step)." asks the questions on the form [{$form->name}], which is still "
-                .'a draft. A draft can be edited, so the questions on this step could still change after '
-                .'somebody has answered them. Make the form live first.'],
-            default => [$this->at($step)." asks the questions on the form [{$form->name}], which has been replaced "
-                .'by a newer version. Point the step at the version that is live.'],
+        $problems = match (true) {
+            // A draft form goes live with the process (module 12, proposal 12), so what is asked
+            // of it is whether it could.
+            $form->status === FormDefinition::Draft => ($why = $form->whyItsQuestionsCannotGoLive()) === null
+                ? []
+                : [$this->at($step).': '.$why->getMessage()],
+            // Only a draft can still be pointed at the newer questions. A version already live
+            // keeps the ones it was made live with, which is right and not a fault in it.
+            $form->status === FormDefinition::Archived && $this->template->status === ProcessTemplate::Draft => [
+                $this->at($step)." asks the questions in \"{$form->name}\", which have been replaced by a newer version.",
+            ],
+            default => [],
         };
 
         return array_merge(
@@ -410,13 +476,13 @@ final readonly class PublishCheck
         $lists = [
             FormField::UserPicker => 'employees',
             FormField::OrgUnitPicker => 'departments',
-            FormField::DesignationPicker => 'job titles',
+            FormField::DesignationPicker => 'designations',
             FormField::OfficePicker => 'offices',
         ];
 
         return $form->fields
             ->filter(fn (FormField $field): bool => isset($lists[$field->type]))
-            ->map(fn (FormField $field): string => $this->at($step)." is answered through a link, with no sign-in, and its question [{$field->label}] "
+            ->map(fn (FormField $field): string => $this->at($step)." is answered through a link, with no sign-in, and its question \"{$field->label}\" "
                 ."shows the company's list of {$lists[$field->type]}. Anybody holding the link could read it. Ask for "
                 .'it in words instead.')
             ->values()
@@ -449,7 +515,7 @@ final readonly class PublishCheck
         $above = [];
 
         foreach ($form->fields as $field) {
-            $at = $this->at($step)."'s question [{$field->label}]";
+            $at = $this->at($step)."'s question \"{$field->label}\"";
 
             foreach ((array) ($field->visible_if ?? []) as $set) {
                 if (! is_array($set) || ! array_is_list($set) || $set === []) {
@@ -485,11 +551,11 @@ final readonly class PublishCheck
         $operator = $condition['operator'] ?? null;
 
         if (! is_string($named) || ! array_key_exists($named, $above)) {
-            $problems[] = "{$at} depends on the answer to [".$this->readable($named).'], which is not one '
-                .'of the questions asked before it on this form. A question can only depend on an answer '
+            $problems[] = "{$at} depends on the answer to \"".$this->readable($named).'", which is not one '
+                .'of the questions asked before it on this step. A question can only depend on an answer '
                 .'already given, so this one would never be asked at all. '
                 .($above === []
-                    ? 'It is the first question on the form, so there is no earlier answer to depend on.'
+                    ? 'It is the first question on the step, so there is no earlier answer to depend on.'
                     : 'The questions before it are: '
                         .implode(', ', array_map(fn (FormField $earlier): string => $earlier->label, $above)).'.');
         }
@@ -500,8 +566,8 @@ final readonly class PublishCheck
         // word is never true, so the question underneath it is simply never asked — the
         // same silent nothing every other refusal here exists to catch.
         if ($hides?->type === FormField::File && $operator !== 'is_set') {
-            $problems[] = "{$at} depends on the document attached to [{$hides->label}], compared with ["
-                .$this->readable($operator).']. A document can only be depended on by whether it was '
+            $problems[] = "{$at} depends on the document attached to \"{$hides->label}\", compared "
+                .'with something. A document can only be depended on by whether it was '
                 .'attached at all, so this question would never be asked.';
         }
 
@@ -511,14 +577,13 @@ final readonly class PublishCheck
         // never opens either.
         if ($hides !== null && in_array($operator, self::OrderingOperators, true)
             && array_key_exists($hides->type, self::KindsWithNoOrder)) {
-            $problems[] = "{$at} depends on the answer to [{$hides->label}] compared with [{$operator}], and "
+            $problems[] = "{$at} asks whether the answer to \"{$hides->label}\" ".$this->inWords($operator).' something, and '
                 .'that question is answered with '.self::KindsWithNoOrder[$hides->type].' rather than a figure. '
                 .'There is no larger or smaller to compare, so this question would never be asked.';
         }
 
         if (! in_array($operator, self::Operators, true)) {
-            $problems[] = "{$at} depends on an earlier answer using [".$this->readable($operator)
-                .'], which is not one of: '.implode(' ', self::Operators).'.';
+            $problems[] = "{$at} compares an earlier answer in a way this product does not have: \"".$this->readable($operator).'".';
         }
 
         // Exactly as a step's own condition is read: whether a question was answered at
@@ -556,8 +621,7 @@ final readonly class PublishCheck
 
         if (! in_array($kind, AssigneeResolver::Kinds, true)) {
             return [
-                $this->at($step).' belongs to ['.$this->readable($kind).'], which is not one of the ways '
-                    .'a step can find its people: '.implode(', ', AssigneeResolver::Kinds).'.',
+                $this->at($step).' does not say who does it in a way this product knows.',
             ];
         }
 
@@ -566,25 +630,17 @@ final readonly class PublishCheck
         // combination, initiator and approver on the same process.
         if ($kind === 'initiator' && ! $step->is($this->template->steps->first())) {
             return [
-                $this->at($step).' belongs to [initiator], whoever started the case. Only the first step '
-                    .'can, the one answered as the case opens: on a later step they would approve their own case.',
+                $this->at($step).' is done by whoever started the case. Only the first step can be, the one '
+                    .'answered as the case opens: on a later step they would approve their own case.',
             ];
         }
 
         $hasNoAccount = $step->participant_kind === 'external';
 
-        if ($kind === 'external' && ! $hasNoAccount) {
+        if (($kind === 'external') !== $hasNoAccount) {
             return [
-                $this->at($step).' says its actor has no account in the system, and also says its actor '
-                    .'is an employee. It has to be one or the other.',
-            ];
-        }
-
-        if ($hasNoAccount && $kind !== 'external') {
-            return [
-                $this->at($step).' says its actor has no account in the system, but then looks for one '
-                    .'by ['.$this->readable($kind).']. A step for somebody with no account belongs to '
-                    .'[external], which is what sends them a link instead.',
+                $this->at($step).' is set to be done by an employee who signs in, and also through a link by '
+                    .'somebody who does not. It has to be one or the other.',
             ];
         }
 
@@ -619,14 +675,13 @@ final readonly class PublishCheck
 
         if (! in_array($kind, AssigneeResolver::Kinds, true)) {
             return [
-                $this->at($step).' goes to ['.$this->readable($kind).'] when it runs late, which is not '
-                    .'one of the ways a step can find its people: '.implode(', ', AssigneeResolver::Kinds).'.',
+                $this->at($step).' does not say who it goes to when it runs late in a way this product knows.',
             ];
         }
 
         if ($kind === 'initiator') {
             return [
-                $this->at($step).' goes to [initiator], whoever started the case, when it runs late, so '
+                $this->at($step).' goes to whoever started the case when it runs late, so '
                     .'they would approve their own case.',
             ];
         }
@@ -700,9 +755,8 @@ final readonly class PublishCheck
 
         foreach ($fractions as $fraction) {
             if (! is_numeric($fraction) || (float) $fraction <= 0 || (float) $fraction >= 1) {
-                $problems[] = $this->at($step).' chases whoever holds it ['.$this->readable($fraction)
-                    .'] of the way through its time limit, which is not part of the way through it. A nudge '
-                    .'has to land after the step opens and before its time runs out, because the chase at '
+                $problems[] = $this->at($step).' chases whoever holds it at a moment that is not part of the way '
+                    .'through its time limit. A reminder has to go after the step opens and before its time runs out, because the chase at '
                     .'the end already goes to the holder\'s manager.';
             }
         }
@@ -727,17 +781,16 @@ final readonly class PublishCheck
         $operator = $condition['operator'] ?? null;
 
         if (! in_array($source, self::Sources, true)) {
-            $problems[] = "{$at} has a condition about [".$this->readable($source).'], which is not '
-                .'something a condition can ask about — only '.implode(' or ', self::Sources).'.';
+            $problems[] = "{$at} has a condition about \"".$this->readable($source).'". A condition can only ask about an '
+                .'earlier answer or about the person the case is for.';
         }
 
         if (! is_string($field) || trim($field) === '') {
-            $problems[] = "{$at} has a condition that does not say which field it is about.";
+            $problems[] = "{$at} has a condition that does not say what it is about.";
         }
 
         if (! in_array($operator, self::Operators, true)) {
-            $problems[] = "{$at} has a condition using [".$this->readable($operator).'], which is not '
-                .'one of: '.implode(' ', self::Operators).'.';
+            $problems[] = "{$at} has a condition that compares in a way this product does not have: \"".$this->readable($operator).'".';
         }
 
         // Named in the plan on 19 August 2026, when `subject_kind` was added: a hiring
@@ -762,7 +815,7 @@ final readonly class PublishCheck
         // A grade is the one a client will reach for first, and nothing in this product
         // holds one.
         if ($source === 'subject' && is_string($field) && ! array_key_exists($field, ProcessCase::SubjectFacts)) {
-            $problems[] = "{$at} asks [".$this->readable($field).'] about the person, which is not something '
+            $problems[] = "{$at} asks \"".$this->readable($field).'" about the person, which is not something '
                 .'this system knows about anybody. It knows '.implode(', ', ProcessCase::SubjectFacts).'.';
         }
 
@@ -800,7 +853,7 @@ final readonly class PublishCheck
         $occurrences = $asked[$field] ?? [];
 
         if ($occurrences === []) {
-            return ["{$at} opens on the answer to [{$field}], which no form on this process asks. "
+            return ["{$at} opens on the answer to \"{$field}\", which no step in this process asks. "
                 .'It would never be answered, so this step would never open and a case would close without it. '
                 .$this->whatIsAskedBefore($step, $asked)];
         }
@@ -812,7 +865,7 @@ final readonly class PublishCheck
         // step reads whichever was answered last rather than the one the client had in
         // mind, and which that is depends on the order people happen to act in.
         if (count($occurrences) > 1) {
-            $problems[] = "{$at} opens on the answer to [".$occurrences[0]['field']->label.'], and more than '
+            $problems[] = "{$at} opens on the answer to \"".$occurrences[0]['field']->label.'", and more than '
                 .'one step asks that question: '.$this->listOf($occurrences).'. Only the last answer given is '
                 .'kept, so which one decides this step depends on the order people answer in. Give the question '
                 .'a different name on all but one of them.';
@@ -838,14 +891,14 @@ final readonly class PublishCheck
             $elsewhere = array_filter($occurrences, fn (array $occurrence): bool => ! $occurrence['step']->is($step));
 
             return [...$problems, $elsewhere === []
-                ? "{$at} opens on the answer to [{$label}], which is one of the questions this same step "
+                ? "{$at} opens on the answer to \"{$label}\", which is one of the questions this same step "
                     .'asks. Nobody has answered it at the moment this product works out whether to open the '
                     .'step, so the step would never open and nobody would ever be asked. Move the question '
                     .'to a step that runs earlier.'
-                : "{$at} is in group {$step->group_no} and opens on the answer to [{$label}], which is asked "
+                : "{$at} opens on the answer to \"{$label}\", which is asked "
                     .'by '.$this->listOf($occurrences).'. Nobody has answered it when this product works out '
-                    .'whether to open this step, so the step would never open. Move the question to a step in '
-                    .'an earlier group, or move this step to a later one.'];
+                    .'whether to open this step, so the step would never open. Move the question to an '
+                    .'earlier step, or move this step after it.'];
         }
 
         return [...$problems, ...$this->problemsWithTheKindOfAnswer($at, $operator, $earlier[0]['field'])];
@@ -863,13 +916,13 @@ final readonly class PublishCheck
     private function problemsWithTheKindOfAnswer(string $at, mixed $operator, FormField $field): array
     {
         if ($field->type === FormField::File) {
-            return $operator === 'is_set' ? [] : ["{$at} opens on the document attached to [{$field->label}], "
-                .'compared with ['.$this->readable($operator).']. A document can only be depended on by whether '
+            return $operator === 'is_set' ? [] : ["{$at} opens on the document attached to \"{$field->label}\", "
+                .'compared with something. A document can only be depended on by whether '
                 .'it was attached at all, so this step would never open.'];
         }
 
         if (in_array($operator, self::OrderingOperators, true) && array_key_exists($field->type, self::KindsWithNoOrder)) {
-            return ["{$at} opens on the answer to [{$field->label}] compared with [{$operator}], and that "
+            return ["{$at} opens when the answer to \"{$field->label}\" ".$this->inWords($operator).' something, and that '
                 .'question is answered with '.self::KindsWithNoOrder[$field->type].' rather than a figure. '
                 .'There is no larger or smaller to compare, so this step would open on cases nobody meant it to.'];
         }
@@ -937,13 +990,13 @@ final readonly class PublishCheck
         // Whether a field was answered at all is the one question with no other side.
         if ($operator === 'is_set') {
             return $hasFixedValue || $namesASetting
-                ? ["{$at} has a condition asking only whether a field was answered, and something to compare it against as well."]
+                ? ["{$at} has a condition asking only whether a question was answered, and something to compare it against as well."]
                 : [];
         }
 
         if ($hasFixedValue === $namesASetting) {
             return [$hasFixedValue
-                ? "{$at} has a condition comparing against both a fixed value and a client setting, and it takes one or the other."
+                ? "{$at} has a condition comparing against both a fixed value and a company setting, and it takes one or the other."
                 : "{$at} has a condition with nothing to compare against."];
         }
 
@@ -954,22 +1007,24 @@ final readonly class PublishCheck
         $key = $condition['setting'];
 
         if (! is_string($key) || ! Settings::isDeclared($key)) {
-            return ["{$at} compares against the client setting [".$this->readable($key).'], '
+            return ["{$at} compares against a company setting called \"".$this->readable($key).'", '
                 .'which is not a setting this system has.'];
         }
+
+        $setting = Settings::declarationOf($key);
 
         // A setting holds one value of one declared kind and there is no kind that is a
         // list, so asking whether a field is one of a setting can never be true.
         if (in_array($operator, self::ListOperators, true)) {
-            return ["{$at} compares with [{$operator}] against the client setting [{$key}], which holds "
+            return ["{$at} asks whether something ".$this->inWords($operator)." the setting \"{$setting->label}\", which holds "
                 .'a single value rather than a list of them.'];
         }
 
-        $kind = Settings::declarationOf($key)->type;
+        $kind = $setting->type;
 
         if (in_array($operator, self::OrderingOperators, true)
             && ! in_array($kind, SettingDeclaration::NumericTypes, true)) {
-            return ["{$at} compares with [{$operator}] against the client setting [{$key}], which holds "
+            return ["{$at} asks whether something ".$this->inWords($operator)." the setting \"{$setting->label}\", which holds "
                 .(self::SettingKinds[$kind] ?? $kind).' rather than a number.'];
         }
 
@@ -991,12 +1046,12 @@ final readonly class PublishCheck
     private function problemsWithTheValueTyped(string $at, mixed $operator, mixed $value): array
     {
         if (in_array($operator, self::OrderingOperators, true) && ! is_int($value) && ! is_float($value)) {
-            return ["{$at} compares with [{$operator}] against [".$this->readable($value).'], '
+            return ["{$at} asks whether something ".$this->inWords($operator).' "'.$this->readable($value).'", '
                 .'which is not a number.'];
         }
 
         if (in_array($operator, self::ListOperators, true) && ! is_array($value)) {
-            return ["{$at} compares with [{$operator}] against [".$this->readable($value).'], '
+            return ["{$at} asks whether something ".$this->inWords($operator).' "'.$this->readable($value).'", '
                 .'which is not a list of values.'];
         }
 
@@ -1007,6 +1062,12 @@ final readonly class PublishCheck
     private function at(ProcessStep $step): string
     {
         return "Step {$step->sequence} \"{$step->name}\"";
+    }
+
+    /** A comparison as it reads in a sentence, for one already known to exist. */
+    private function inWords(string $operator): string
+    {
+        return Comparison::Words[$operator];
     }
 
     private function readable(mixed $value): string

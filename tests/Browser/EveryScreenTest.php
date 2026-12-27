@@ -3,6 +3,7 @@
 use App\Models\NotificationTemplate;
 use App\Models\Office;
 use App\Models\ProcessCase;
+use App\Models\ProcessTemplate;
 use App\Models\Role;
 use App\Models\Tenant;
 use App\Models\User;
@@ -22,7 +23,7 @@ use Database\Seeders\VertexSeeder;
 |
 | The list is the panel's own routes, taken from `php artisan route:list --path=admin`
 | on 18 November 2026, the letters screen added by module 09 step 2, and the missed deadlines
-| added by module 13 step 2. A screen added later
+| added by module 13 step 2, and the processes by module 12 step 1. A screen added later
 | has to be added here. "Raise a request" is
 | on it since module 07 step 1: anybody with a job may raise their own exit, so both
 | administrators can open it.
@@ -62,6 +63,8 @@ function everyScreenAt(string $company): array
         '/admin/cover',
         '/admin/notification-templates',
         '/admin/notification-templates/'.NotificationTemplate::query()->min('id').'/edit',
+        '/admin/processes',
+        '/admin/processes/'.ProcessTemplate::query()->where('status', ProcessTemplate::Published)->min('id'),
         '/admin/profile',
     ]);
 }

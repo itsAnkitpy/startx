@@ -33,6 +33,25 @@ final class Onboarding
     public const Process = 'onboarding';
 
     /**
+     * What this product reads by name on the first step of each, so a company may reword it
+     * and never leave it out (module 12, proposal 13). The names are the answers' own.
+     */
+    public const AskedOnTheFirstStep = [
+        self::Process => [
+            'first_name' => 'First name',
+            ProcessCase::PersonalPhone => 'Phone',
+            'joining_date' => 'Joining date',
+            ProcessCase::CandidateOffice => 'Office',
+            'reports_to' => 'Reports to',
+        ],
+        self::HiringRequest => [
+            'department' => 'Which part of the company',
+            'designation' => 'Designation',
+            'positions' => 'How many positions',
+        ],
+    ];
+
+    /**
      * The live onboarding, and only while its first step belongs to whoever starts it: a
      * start answers that step as them, so with anybody else holding it every press would be
      * refused.

@@ -550,7 +550,7 @@ it('makes a form live that asks for a document, and lets a question depend on on
     });
 });
 
-it('refuses to run a process whose step asks questions that can still be edited', function () {
+it('makes a process live together with the questions its steps ask', function () {
     TenantContext::run($this->meridian, function () {
         // The form is left as a draft, which is the state a client's form is in while they
         // are still writing it — and a draft can be edited freely, which is the point.
@@ -563,12 +563,15 @@ it('refuses to run a process whose step asks questions that can still be edited'
         ProcessStep::factory()->of($template)->at(1, 1)->named('Finance clearance')
             ->asking($draft)->create();
 
-        // Without this, the whole promise of the module is off: Chandni answers the
+        // Left as a draft, the whole promise of the module is off: Chandni answers the
         // finance clearance in March, Anjali renames and deletes questions on the draft in
         // April, and the answers on the closed exit are filed against questions nobody was
-        // ever asked. The freeze only protects a form that is live.
-        expect(fn () => $template->publish())
-            ->toThrow(ProcessRefused::class, 'which is still a draft');
+        // ever asked. The freeze only protects a form that is live, so it goes live with the
+        // process (module 12, proposal 12).
+        $template->publish();
+
+        expect($draft->fresh()->status)->toBe(FormDefinition::Published)
+            ->and($template->fresh()->status)->toBe(ProcessTemplate::Published);
     });
 });
 
@@ -862,8 +865,8 @@ it('refuses a question hidden by an answer nobody on the form is asked for', fun
 
         expect(fn () => $exit->publish())->toThrow(
             ProcessRefused::class,
-            'question [Amount to recover] depends on the answer to [imprest_card_back], which is not one '
-                .'of the questions asked before it on this form',
+            'question "Amount to recover" depends on the answer to "imprest_card_back", which is not one '
+                .'of the questions asked before it on this step',
         );
     });
 });
@@ -881,9 +884,9 @@ it('refuses a question hidden by an answer given after it, or by its own', funct
         ]);
 
         expect(fn () => $exit->publish())
-            ->toThrow(ProcessRefused::class, 'question [Amount to recover] depends on the answer to [imprest_returned]')
-            ->toThrow(ProcessRefused::class, 'It is the first question on the form, so there is no earlier answer')
-            ->toThrow(ProcessRefused::class, 'question [Imprest card returned] depends on the answer to [imprest_returned]');
+            ->toThrow(ProcessRefused::class, 'question "Amount to recover" depends on the answer to "imprest_returned"')
+            ->toThrow(ProcessRefused::class, 'It is the first question on the step, so there is no earlier answer')
+            ->toThrow(ProcessRefused::class, 'question "Imprest card returned" depends on the answer to "imprest_returned"');
     });
 });
 
@@ -903,9 +906,9 @@ it('refuses a question hidden by a comparison that cannot be made', function () 
         ]);
 
         expect(fn () => $exit->publish())
-            ->toThrow(ProcessRefused::class, 'question [Notice waived] depends on an earlier answer using [contains]')
-            ->toThrow(ProcessRefused::class, 'question [Why it was waived] compares with [>] against [thirty], which is not a number')
-            ->toThrow(ProcessRefused::class, 'question [Who approved the waiver] depends on whether an earlier question was answered at all, and gives something to compare it against as well');
+            ->toThrow(ProcessRefused::class, 'question "Notice waived" compares an earlier answer in a way this product does not have: "contains"')
+            ->toThrow(ProcessRefused::class, 'question "Why it was waived" asks whether something is more than "thirty", which is not a number')
+            ->toThrow(ProcessRefused::class, 'question "Who approved the waiver" depends on whether an earlier question was answered at all, and gives something to compare it against as well');
     });
 });
 
@@ -922,7 +925,7 @@ it('refuses a question said to be hidden by nothing at all', function () {
 
         expect(fn () => $exit->publish())->toThrow(
             ProcessRefused::class,
-            'question [Amount to recover] is asked only in certain cases, and one of those cases says nothing',
+            'question "Amount to recover" is asked only in certain cases, and one of those cases says nothing',
         );
     });
 });
@@ -1108,7 +1111,7 @@ it('refuses a question hidden by anything but whether a document was attached', 
 
         expect(fn () => $exit->publish())->toThrow(
             ProcessRefused::class,
-            'question [Why the photo is unclear] depends on the document attached to [Photo of the returned card]',
+            'question "Why the photo is unclear" depends on the document attached to "Photo of the returned card"',
         );
     });
 });

@@ -501,7 +501,7 @@ it('refuses to publish an offer step that could never be answered, or a send-bac
     'answering a document nobody knows' => [
         fn (ProcessTemplate $draft) => $draft->steps()->where('sequence', 7)->sole()
             ->update(['on_complete' => [['answer' => 'offer']]]),
-        'answers "offer", and the offer letter is the only document a step can answer',
+        'answers a document other than the offer letter',
     ],
     'HR sending back to a step after it' => [
         fn (ProcessTemplate $draft) => $draft->steps()->where('sequence', 5)->sole()

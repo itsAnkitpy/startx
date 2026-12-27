@@ -419,7 +419,7 @@ it('refuses to publish an equipment question whose ticks would never work', func
     'on two steps held by the same role' => [
         fn () => tap((new Onboarding)->process()->draftNextVersion(), fn (ProcessTemplate $draft) => $draft->steps()
             ->where('sequence', 10)->sole()->update(['assignee_rule' => ['kind' => 'role_global', 'role' => 'it_head']])),
-        'Step 10 "Admin gets ready" asks for equipment, as Step 9 "IT gets ready" does, and both are held by the role "it_head"',
+        'Step 10 "Admin gets ready" asks for equipment, as Step 9 "IT gets ready" does, and the same role holds both',
     ],
     'on an exit' => [
         fn () => tap(ProcessTemplate::query()->where('key', 'exit')->where('status', ProcessTemplate::Published)->sole()->draftNextVersion(),

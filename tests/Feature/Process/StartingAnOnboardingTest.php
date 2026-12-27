@@ -272,7 +272,7 @@ it('refuses a start the company own form lets through without the phone', functi
 
         $draft = (new Onboarding)->process()->draftNextVersion();
         $draft->steps()->where('sequence', 1)->update(['form_definition_id' => $form->getKey()]);
-        $draft->publish();
+        liveSinceBeforeTheLockedList($draft);
 
         expect(fn () => (new Onboarding)->start(theApprovedRequest(), whoMayHire('anjali'), [
             'first_name' => 'Asha', 'personal_email' => 'asha@personal.example',
@@ -291,7 +291,7 @@ it('never offers the onboarding on the raise screen, since it starts only from a
         // Nor once its first step belongs to a role Priya holds, which the screen offers on any other process.
         $draft = (new Onboarding)->process()->draftNextVersion();
         $draft->steps()->where('sequence', 1)->sole()->update(['assignee_rule' => ['kind' => 'role_global', 'role' => 'hr_head']]);
-        $draft->publish();
+        liveSinceBeforeTheLockedList($draft);
 
         expect(RaiseARequest::whatTheyCanRaise(whoMayHire('priya'))->pluck('subject_kind'))->not->toContain('candidate');
     });
@@ -301,7 +301,7 @@ it('offers no start while the onboarding first step belongs to anybody but whoev
     TenantContext::run($this->meridian, function () {
         $draft = (new Onboarding)->process()->draftNextVersion();
         $draft->steps()->where('sequence', 1)->sole()->update(['assignee_rule' => ['kind' => 'role_global', 'role' => 'hr_head']]);
-        $draft->publish();
+        liveSinceBeforeTheLockedList($draft);
 
         expect((new Onboarding)->process())->toBeNull();
 
@@ -338,8 +338,8 @@ it('refuses to publish whoever started a case on any step but its first, or as w
         $problems = (new PublishCheck($draft->fresh()))->problems();
 
         expect($problems)->toHaveCount(2)
-            ->and($problems[0])->toContain('Step 2 "Approval" belongs to [initiator]')
-            ->and($problems[1])->toContain('Step 3 "Sign-off" goes to [initiator]');
+            ->and($problems[0])->toContain('Step 2 "Approval" is done by whoever started the case')
+            ->and($problems[1])->toContain('Step 3 "Sign-off" goes to whoever started the case when it runs late');
     });
 });
 

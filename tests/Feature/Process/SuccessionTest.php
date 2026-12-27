@@ -236,6 +236,34 @@ it('keeps a transferred approval naming the person it belonged to', function () 
     });
 });
 
+it('puts an approval down again when whoever takes the work on raised that request', function () {
+    TenantContext::run($this->meridian, function () {
+        $world = rakeshsDeparture();
+        roleHeldOver($world['chandni'], 'hr_head', 'HR head', $world['shimla']);
+
+        $hiring = ProcessTemplate::factory()->named('hiring', 'Hiring')->about('none')->create();
+        ProcessStep::factory()->of($hiring)->at(1, 1)->named('Ask')->heldBy($world['priya']->work_email)->offering('approved')->create();
+        ProcessStep::factory()->of($hiring)->at(2, 2)->named('HR approval')->heldByTheRoleAnywhere('hr_head')->offering('approved')->create();
+        $hiring->publish();
+
+        $engine = new CaseEngine;
+        $request = $engine->open($hiring, by: $world['priya']);
+        $engine->decide($request, 1, 'approved', $world['priya']);
+        $engine->claim($request->fresh(), 2, $world['rakesh']);
+
+        Succession::handOver($world['rakeshsExit'], $world['priya'], $world['deepak'], '2026-09-20');
+
+        // Priya raised it, so on her nobody could ever answer it.
+        expect(fn () => $engine->decide($request->fresh(), 2, 'approved', $world['priya']))->toThrow(ProcessRefused::class)
+            ->and(CaseEvent::query()->where('case_id', $request->getKey())->where('type', Succession::StepTransferredEvent)->sole()->payload['to']['name'])
+            ->toBe('whoever else it belongs to');
+
+        $engine->decide($request->fresh(), 2, 'approved', $world['chandni']);
+
+        expect($request->fresh()->state)->toBe(ProcessCase::Closed);
+    });
+});
+
 it('moves a role with the part of the company it covered, and never widens it', function () {
     TenantContext::run($this->meridian, function () {
         $world = rakeshsDeparture();

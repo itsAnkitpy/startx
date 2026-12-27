@@ -481,7 +481,7 @@ it('refuses to publish a step creating the person that would run at the wrong mo
     'asking no work email' => [
         fn () => tap((new Onboarding)->process()->draftNextVersion(), fn (ProcessTemplate $draft) => $draft->steps()
             ->where('sequence', 11)->sole()->update(['form_definition_id' => null])),
-        'creates the person, so it asks "work_email"',
+        'creates the person, so it has to ask for their work email',
     ],
     'on an exit' => [
         fn () => tap(ProcessTemplate::query()->where('key', 'exit')->where('status', ProcessTemplate::Published)->sole()->draftNextVersion(),

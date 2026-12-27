@@ -19,6 +19,19 @@ final class Comparison
 {
     public const Operators = ['=', '!=', '>', '>=', '<', '<=', 'in', 'not_in', 'is_set'];
 
+    /** How each reads in a sentence. The last takes nothing after it. */
+    public const Words = [
+        '=' => 'is',
+        '!=' => 'is not',
+        '>' => 'is more than',
+        '>=' => 'is at least',
+        '<' => 'is less than',
+        '<=' => 'is at most',
+        'in' => 'is one of',
+        'not_in' => 'is not one of',
+        'is_set' => 'is answered',
+    ];
+
     /** The four that only mean anything against a number. */
     public const Ordering = ['>', '>=', '<', '<='];
 

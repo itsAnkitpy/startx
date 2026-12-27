@@ -351,7 +351,7 @@ it('checks an imported draft the same way it checks one built by hand', function
         $exit = ProcessTemplate::query()->where('key', 'exit')->sole();
 
         expect(fn () => $exit->publish())
-            ->toThrow(ProcessRefused::class, 'which is written above it');
+            ->toThrow(ProcessRefused::class, 'which is listed above it');
     });
 });
 
@@ -440,7 +440,7 @@ it('makes an imported draft live, and says why when it cannot', function () {
     ])->assertSuccessful();
 
     $this->artisan('process:publish', ['key' => 'exit', '--tenant' => 'meridian'])
-        ->expectsOutputToContain('which no form on this process asks')
+        ->expectsOutputToContain('which no step in this process asks')
         ->assertFailed();
 
     TenantContext::run($this->meridian, function () {

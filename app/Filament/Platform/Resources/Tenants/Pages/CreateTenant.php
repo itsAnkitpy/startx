@@ -8,6 +8,7 @@ use App\Models\Role;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Notifications\TemplateCatalogue;
+use App\Process\StarterProcesses;
 use App\Tenancy\TenantContext;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;
@@ -20,8 +21,9 @@ class CreateTenant extends CreateRecord
     /**
      * Setting a client company up is the one thing that genuinely cannot belong to a
      * client's own administrator, because the company does not exist yet and so nobody
-     * inside it can act. Four writes, all or nothing: the company, its starting roles,
-     * its first administrators, and the wording of every message it will send.
+     * inside it can act. Five writes, all or nothing: the company, its starting roles,
+     * its first administrators, the wording of every message it will send, and its three
+     * ready-made processes, switched off.
      *
      * The company row itself is the one table the tenant wall is built around, so it
      * writes on the plain address like any other row. Everything after it is walled and
@@ -49,6 +51,10 @@ class CreateTenant extends CreateRecord
                 // never name a message this company has no words for. Theirs to reword
                 // from here on, and a message we add later arrives beside what they wrote.
                 TemplateCatalogue::seed();
+
+                // An exit, an onboarding and a hiring request, as drafts: nobody but the
+                // administrators holds a role yet, so a step on day one would wait on nobody.
+                StarterProcesses::seed();
 
                 foreach ($administrators as $administrator) {
                     $person = User::create($administrator);

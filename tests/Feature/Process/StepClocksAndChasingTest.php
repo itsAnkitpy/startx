@@ -460,7 +460,7 @@ it('refuses to publish a nudge that does not land inside the time limit', functi
         // A nudge at one and a half times the target lands after the escalation that has
         // already gone to the holder's manager, so it can only ever be noise or nothing.
         expect(fn () => $exit->publish())
-            ->toThrow(ProcessRefused::class, 'which is not part of the way through it');
+            ->toThrow(ProcessRefused::class, 'at a moment that is not part of the way through its time limit');
     });
 });
 

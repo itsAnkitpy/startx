@@ -1,0 +1,324 @@
+<?php
+
+namespace App\Process;
+
+use App\Models\Designation;
+use App\Models\FormField;
+use App\Models\IssuedDocument;
+use App\Models\Office;
+use App\Models\OrgUnit;
+use App\Models\ProcessCase;
+use App\Models\ProcessStep;
+use App\Models\ProcessTemplate;
+use App\Models\Role;
+use App\Models\SettlementLine;
+use App\Models\User;
+use App\Settings\Settings;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Number;
+
+/**
+ * One version of a process, said in plain words for the administrator reading it (module 12
+ * step 1): who does each step, what they may answer, when it opens, what it asks and what it
+ * does by itself.
+ *
+ * Everything a step can hold is said, including what no screen can change yet, because what is
+ * not said here is what somebody makes live without knowing. A rule nothing here knows how to
+ * say is said to be unknown rather than left out.
+ */
+final class ProcessInWords
+{
+    /** @var array<string, string> each role's name by its key */
+    private array $roles;
+
+    /** @var array<string, string> each question's words by its key, across the whole process */
+    private array $questions;
+
+    public function __construct(private readonly ProcessTemplate $process)
+    {
+        $process->loadMissing('steps.form.fields');
+
+        $this->roles = Role::query()->pluck('name', 'key')->all();
+        $this->questions = $this->fields()->pluck('label', 'key')->all();
+    }
+
+    /**
+     * @return list<array{step: string, who: string, may: string, opens: string, limit: string, asks: list<string>, does: list<string>}>
+     */
+    public function steps(): array
+    {
+        return $this->process->steps->map(fn (ProcessStep $step): array => [
+            'step' => "{$step->sequence}. {$step->name}",
+            'who' => ucfirst($this->who((array) $step->assignee_rule)),
+            'may' => $this->mayAnswer($step),
+            'opens' => $this->opens($step),
+            'limit' => $this->limit($step),
+            'asks' => ($step->form?->fields ?? collect())->map($this->asks(...))->values()->all(),
+            'does' => $this->does($step),
+        ])->values()->all();
+    }
+
+    /** What this process is about, for the top of its page. */
+    public function about(): string
+    {
+        return match ($this->process->subject_kind) {
+            'employee' => 'Somebody leaving the company',
+            'candidate' => 'Somebody joining the company',
+            default => 'A request, not a person',
+        };
+    }
+
+    /** @param  array<string, mixed>  $rule */
+    private function who(array $rule): string
+    {
+        $role = '"'.($this->roles[$rule['role'] ?? ''] ?? $rule['role'] ?? '').'"';
+        $them = $this->them();
+
+        return match ($rule['kind'] ?? null) {
+            'reporting_manager' => isset($rule['manager_from'])
+                ? "the person chosen in {$this->question($rule['manager_from'])}"
+                : "the manager of {$them}",
+            'initiator' => 'whoever starts it',
+            'initiators_manager' => 'the manager of whoever started it',
+            'role_in_scope' => isset($rule['department_from'])
+                ? "{$role} for the department chosen in {$this->question($rule['department_from'])}"
+                : "{$role} for the department of {$them}",
+            'role_global' => "anybody with the role {$role}",
+            'specific_user' => $this->person((string) ($rule['email'] ?? '')),
+            'external' => "{$them}, through a link with no sign-in",
+            default => 'nobody this page can name',
+        };
+    }
+
+    private function them(): string
+    {
+        return match ($this->process->subject_kind) {
+            'employee' => 'the person leaving',
+            'candidate' => 'the candidate',
+            default => 'the person outside the company',
+        };
+    }
+
+    private function person(string $email): string
+    {
+        $person = User::query()->where('work_email', $email)->first();
+
+        return $person === null ? $email : "{$person->name} ({$email})";
+    }
+
+    private function mayAnswer(ProcessStep $step): string
+    {
+        $document = $step->answers() === null ? null : strtolower(IssuedDocument::nameOf($step->answers()));
+
+        return collect((array) $step->allowed_outcomes)
+            ->map(fn (string $outcome): string => match ($outcome) {
+                'approved' => $document === null ? 'Approve' : "Accept the {$document}",
+                'rejected' => 'Reject, which ends it',
+                'held' => 'Put on hold',
+                'sent_back' => match (true) {
+                    $document !== null => "Decline the {$document}",
+                    $step->sendsBackTo() !== null => "Send back to step {$step->sendsBackTo()}",
+                    default => 'Send back to an earlier step',
+                },
+                default => $outcome,
+            })
+            ->join('. ').'.';
+    }
+
+    private function opens(ProcessStep $step): string
+    {
+        $steps = $this->process->steps;
+        $beside = $steps->where('group_no', $step->group_no)->reject(fn (ProcessStep $other): bool => $other->is($step));
+
+        $when = $steps->min('group_no') === $step->group_no
+            ? 'As soon as it starts'
+            : 'When every step before it is done';
+
+        if ($beside->isNotEmpty()) {
+            $when .= ', at the same time as '.($beside->count() === 1 ? 'step ' : 'steps ').$beside->pluck('sequence')->join(', ', ' and ');
+        }
+
+        $sets = array_filter((array) $step->open_conditions);
+
+        return $sets === []
+            ? $when.'.'
+            : $when.', and only if '.$this->either($sets).'. Otherwise it is skipped.';
+    }
+
+    private function limit(ProcessStep $step): string
+    {
+        if ($step->sla_hours === null) {
+            return 'None.';
+        }
+
+        // The clock counts a working day as twenty-four hours, so whole days read as days.
+        $said = $step->sla_hours % 24 === 0
+            ? $this->counted(intdiv($step->sla_hours, 24), 'working day')
+            : $this->counted($step->sla_hours, 'hour').' of working days';
+
+        // The clock counts an office's working days, and a request about nobody has no office
+        // ({@see ProcessCase::calendar()}), so its limit is kept and never runs.
+        if (! in_array($this->process->subject_kind, ['employee', 'candidate'], true)) {
+            return $said.', but not counted: a request has no office whose working days to count, so it is never late and nobody is reminded.';
+        }
+
+        $chased = (array) ($step->reminder_rule['nudge_at'] ?? AvailableSteps::NudgeAt);
+
+        if ($chased !== []) {
+            $said .= ', chased '.collect($chased)->map(fn (mixed $part): string => round((float) $part * 100).'%')->join(', ', ' and ').' of the way through';
+        }
+
+        return ($step->escalate_to ?? []) === []
+            ? $said.'.'
+            : $said.'. When it is late, '.$this->who((array) $step->escalate_to).' can do it too.';
+    }
+
+    private function counted(int $count, string $what): string
+    {
+        return $count.' '.$what.($count === 1 ? '' : 's');
+    }
+
+    private function asks(FormField $field): string
+    {
+        $notes = array_filter([
+            $field->required ? 'must be answered' : null,
+            match ($field->settles_as) {
+                SettlementLine::Recovery => 'taken from their settlement',
+                SettlementLine::Payable => 'added to their settlement',
+                default => null,
+            },
+            array_filter((array) $field->visible_if) === [] ? null : 'asked only if '.$this->either((array) $field->visible_if),
+        ]);
+
+        return $field->label.($notes === [] ? '' : ' ('.implode(', ', $notes).')');
+    }
+
+    /** @return list<string> */
+    private function does(ProcessStep $step): array
+    {
+        $said = [];
+
+        foreach (['as it opens' => $step->on_open, 'once it is done' => $step->on_complete] as $when => $actions) {
+            foreach ((array) $actions as $action) {
+                $said[] = $this->action((array) $action, $when);
+            }
+        }
+
+        return array_values(array_filter($said));
+    }
+
+    /** @param  array<string, mixed>  $action */
+    private function action(array $action, string $when): ?string
+    {
+        $connection = '"'.($action['connection'] ?? '').'"';
+
+        return match (true) {
+            // Both are said under what may be answered.
+            isset($action['answer']), isset($action['send_back_to']) => null,
+            isset($action['issue']) => 'Issues the '.strtolower(IssuedDocument::nameOf((string) $action['issue'])).'.',
+            ($action['create'] ?? null) === 'person' => 'Adds the employee and their account.',
+            ($action['action'] ?? null) === Outbox::Post => "Posts a message through the connection {$connection} {$when}: \"".($action['message'] ?? '').'"',
+            ($action['action'] ?? null) === Outbox::OpenATicket => "Opens a ticket through the connection {$connection} {$when}: \"".($action['title'] ?? '').'"'
+                .(blank($action['details'] ?? null) ? '.' : ", with the details \"{$action['details']}\".")
+                .(($action[Outbox::ApprovesWhenClosed] ?? false) ? ' The step is approved when that ticket is closed.' : ''),
+            ($action['action'] ?? null) === Outbox::CloseATicket => 'Closes the ticket '.(isset($action['opened_by_step']) ? "step {$action['opened_by_step']}" : 'this step').' opened, '.$when.'.',
+            default => 'Does something this page cannot describe yet, '.$when.'.',
+        };
+    }
+
+    /**
+     * Any one of the sets, each of them whole.
+     *
+     * @param  array<mixed>  $sets
+     */
+    private function either(array $sets): string
+    {
+        return collect($sets)
+            ->map(fn (mixed $set): string => collect((array) $set)
+                ->map(fn (mixed $condition): string => $this->condition((array) $condition))
+                ->join(' and '))
+            ->join(', or ');
+    }
+
+    /** @param  array<string, mixed>  $condition */
+    private function condition(array $condition): string
+    {
+        $name = (string) ($condition['field'] ?? '');
+        $aboutThem = ($condition['source'] ?? null) === 'subject';
+        $said = ($aboutThem ? (ProcessCase::SubjectFacts[$name] ?? "\"{$name}\"") : $this->question($name))
+            .' '.(Comparison::Words[$condition['operator'] ?? ''] ?? 'compares in an unknown way with');
+
+        if (($condition['operator'] ?? null) === 'is_set') {
+            return $said;
+        }
+
+        if (isset($condition['setting'])) {
+            return $said.' '.$this->setting((string) $condition['setting']);
+        }
+
+        $field = $aboutThem ? null : $this->fields()->firstWhere('key', $name);
+
+        return $said.' '.collect(Arr::wrap($condition['value'] ?? null))
+            ->map(fn (mixed $value): string => $this->value($value, $aboutThem ? $name : null, $field))
+            ->join(', ', ' or ');
+    }
+
+    /** A setting as the figure it stands at today, and what the Settings screen calls it. */
+    private function setting(string $key): string
+    {
+        if (! Settings::isDeclared($key)) {
+            return "\"{$key}\"";
+        }
+
+        $declaration = Settings::declarationOf($key);
+        $value = app(Settings::class)->get($key);
+
+        return ($declaration->type === 'money' ? $this->money($value) : $this->value($value, null, null))
+            ." (\"{$declaration->label}\" in Settings)";
+    }
+
+    private function value(mixed $value, ?string $fact, ?FormField $field): string
+    {
+        $unit = match (true) {
+            $fact === 'org_unit_id', $field?->type === FormField::OrgUnitPicker => OrgUnit::class,
+            $fact === 'designation_id', $field?->type === FormField::DesignationPicker => Designation::class,
+            $fact === 'office_id', $field?->type === FormField::OfficePicker => Office::class,
+            $field?->type === FormField::UserPicker => User::class,
+            default => null,
+        };
+
+        return match (true) {
+            is_bool($value) => $value ? 'yes' : 'no',
+            $value === null => 'nothing',
+            $unit !== null && is_numeric($value) => $unit::query()->find((int) $value)?->name ?? "one no longer here ({$value})",
+            $field?->type === FormField::Money && is_numeric($value) => $this->money($value),
+            is_scalar($value) => (string) (collect((array) $field?->options)->firstWhere('value', $value)['label'] ?? $value),
+            default => 'something this page cannot describe',
+        };
+    }
+
+    private function money(mixed $rupees): string
+    {
+        return Number::currency((float) $rupees, 'INR', 'en_IN', 0);
+    }
+
+    /**
+     * A question by its own words. An onboarding also reads its hiring request's answers, so
+     * one it does not ask itself is said to be there.
+     */
+    private function question(string $key): string
+    {
+        return match (true) {
+            isset($this->questions[$key]) => "\"{$this->questions[$key]}\"",
+            $this->process->subject_kind === 'candidate' => '"'.(Onboarding::AskedOnTheFirstStep[Onboarding::HiringRequest][$key] ?? $key).'" on the hiring request',
+            default => "\"{$key}\"",
+        };
+    }
+
+    /** @return Collection<int, FormField> */
+    private function fields(): Collection
+    {
+        return $this->process->steps->flatMap(fn (ProcessStep $step) => $step->form?->fields ?? []);
+    }
+}

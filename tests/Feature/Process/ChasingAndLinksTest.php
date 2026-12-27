@@ -241,7 +241,7 @@ it('refuses to publish a step that goes nowhere real when it runs late', functio
         $problems = (new PublishCheck($draft->fresh()))->problems();
 
         expect($problems)->toHaveCount(2)
-            ->and($problems[0])->toContain('which is not one of the ways a step can find its people')
+            ->and($problems[0])->toContain('does not say who it goes to when it runs late in a way this product knows')
             ->and($problems[1])->toContain('has no time limit of its own');
     });
 });
@@ -712,6 +712,6 @@ it('refuses to make live a link step that would list the company own people, dep
 })->with([
     'employees' => [FormField::UserPicker, 'employees'],
     'departments' => [FormField::OrgUnitPicker, 'departments'],
-    'job titles' => [FormField::DesignationPicker, 'job titles'],
+    'designations' => [FormField::DesignationPicker, 'designations'],
     'offices' => [FormField::OfficePicker, 'offices'],
 ]);

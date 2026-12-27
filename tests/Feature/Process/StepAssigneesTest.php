@@ -787,7 +787,7 @@ it('refuses to publish a step that disagrees with itself about whether its actor
             ->state(['participant_kind' => 'external'])->create();
 
         expect(fn () => $exit->publish())
-            ->toThrow(ProcessRefused::class, 'belongs to [external]');
+            ->toThrow(ProcessRefused::class, 'It has to be one or the other.');
     });
 });
 
@@ -814,6 +814,6 @@ it('refuses to publish a step that looks for its people in a way this product do
             ->state(['assignee_rule' => ['kind' => 'whoever_is_free']])->create();
 
         expect(fn () => $exit->publish())
-            ->toThrow(ProcessRefused::class, 'not one of the ways a step can find its people');
+            ->toThrow(ProcessRefused::class, 'does not say who does it in a way this product knows');
     });
 });

@@ -5,6 +5,7 @@ use App\Models\FormField;
 use App\Models\IssuedDocument;
 use App\Models\Office;
 use App\Models\ProcessCase;
+use App\Models\ProcessTemplate;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Process\AvailableStep;
@@ -356,6 +357,16 @@ function issuedOnNehasExit(string $kind): IssuedDocument
 function whoMayHire(string $first): User
 {
     return User::query()->where('work_email', $first.'@meridian.test')->sole();
+}
+
+/**
+ * A version live from before "Make live" asked for the questions this product reads (module 12
+ * step 1), which is refused now and still runs at a company that has one.
+ */
+function liveSinceBeforeTheLockedList(ProcessTemplate $draft): void
+{
+    ProcessTemplate::query()->where('key', $draft->key)->where('status', ProcessTemplate::Published)->update(['status' => ProcessTemplate::Archived]);
+    ProcessTemplate::query()->whereKey($draft->getKey())->update(['status' => ProcessTemplate::Published]);
 }
 
 /** The seeded hiring request already approved. */

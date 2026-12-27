@@ -340,6 +340,11 @@ class Succession extends Model
      * not answer it, never their role or their cover, while the colleague was told somebody
      * else had it (module 03's handover, found 22 November 2026).
      *
+     * **One the successor may never answer goes back to everybody else it belongs to.** Priya
+     * had picked up the approval of a request Rakesh raised, and Rakesh takes her work on. On
+     * him it could be answered by nobody: nobody approves what they raised, and everybody else
+     * would be told he had it (module 12 step 1). It counts in neither figure.
+     *
      * @return array{to_the_successor: int, handed_back: int}
      */
     private static function moveTheStepsHeHadOpened(
@@ -352,6 +357,13 @@ class Succession extends Model
 
         foreach (self::stepsStillTheirs($leaver)->get() as $step) {
             $colleague = self::coveredFor($step, $leaver);
+
+            if ($colleague === null && self::mayNeverAnswer($successor, $step)) {
+                self::moveOneStep($step, $leaver, null, $by, "{$leaver->name} left the company, and {$successor->name}, "
+                    .'who takes their work on, cannot answer a step on a request they raised or a case about them', $because);
+
+                continue;
+            }
 
             self::moveOneStep($step, $leaver, $colleague ?? $successor, $by, $colleague === null
                 ? "{$leaver->name} left the company"
@@ -419,13 +431,23 @@ class Succession extends Model
         return $coveredFor === null ? null : User::query()->whereKey($coveredFor)->where('active', true)->first();
     }
 
+    private static function mayNeverAnswer(User $person, CaseStep $step): bool
+    {
+        $asked = $step->case->template->steps->firstWhere('sequence', $step->sequence);
+
+        return $asked !== null && (new AssigneeResolver)->whoIsPassedOver($step->case, $asked) === (int) $person->getKey();
+    }
+
     /**
      * One step changing hands, written into its own case as a transfer so the history says
-     * who had it, who has it now and why.
+     * who had it, who has it now and why. To nobody by name, it is put down again, for whoever
+     * it belongs to.
      */
-    private static function moveOneStep(CaseStep $step, User $from, User $to, ?User $by, string $why, ProcessCase $settledIn): void
+    private static function moveOneStep(CaseStep $step, User $from, ?User $to, ?User $by, string $why, ProcessCase $settledIn): void
     {
-        $step->update(['assignee_id' => $to->getKey()]);
+        $to === null
+            ? $step->forceFill(['superseded_at' => now()])->save()
+            : $step->update(['assignee_id' => $to->getKey()]);
 
         CaseEvent::create([
             'case_id' => $step->case_id,
@@ -434,7 +456,9 @@ class Succession extends Model
             'payload' => [
                 'sequence' => $step->sequence,
                 'from' => ['id' => (int) $from->getKey(), 'name' => $from->name],
-                'to' => ['id' => (int) $to->getKey(), 'name' => $to->name],
+                'to' => $to === null
+                    ? ['id' => null, 'name' => 'whoever else it belongs to']
+                    : ['id' => (int) $to->getKey(), 'name' => $to->name],
                 'because' => $why,
                 'settled_in_case' => (int) $settledIn->getKey(),
             ],

@@ -159,18 +159,10 @@ final class AssigneeResolver
             return new Collection;
         }
 
-        // The person the case is about never acts on it. Nor does whoever started an onboarding,
-        // which has nobody as its subject while it runs, at any step but the first, which is
-        // theirs: nobody approves an onboarding they started, covers and late steps included
-        // (Ankit, 7 December 2026; SAP SuccessFactors' four-eyes setting and Oracle APEX's
-        // default refuse the same).
-        $passedOverId = match (true) {
-            $case->subject_user_id !== null => (int) $case->subject_user_id,
-            $case->template->subject_kind === 'candidate' && ($step->assignee_rule['kind'] ?? null) !== 'initiator' => $case->initiated_by === null ? null : (int) $case->initiated_by,
-            default => null,
-        };
+        $passedOverId = $this->whoIsPassedOver($case, $step);
 
-        $people = $this->nearestLevelThatCanAct($case, (array) $step->assignee_rule, $passedOverId)
+        $people = ($this->isTheirsToStart($case, $step) ? $this->whoeverRaisedIt($case, $step) : null)
+            ?? $this->nearestLevelThatCanAct($case, (array) $step->assignee_rule, $passedOverId)
             ?? $this->theStandIn($case, $step, $passedOverId);
 
         if (! $itsTimeHasRunOut) {
@@ -181,6 +173,62 @@ final class AssigneeResolver
             ->concat($this->whoItEscalatesTo($case, $step, $passedOverId))
             ->unique(fn (User $person) => (int) $person->getKey())
             ->values();
+    }
+
+    /**
+     * The one person who may never act on this step, whatever they hold, or null.
+     *
+     * The person the case is about never acts on it. Nor does whoever started an onboarding or
+     * raised a hiring request, which have nobody as their subject, at any step but the first,
+     * which is theirs: nobody approves what they started, covers and late steps included
+     * (Ankit, 7 and 23 December 2026; SAP SuccessFactors' four-eyes setting and Oracle APEX's
+     * default refuse the same).
+     */
+    public function whoIsPassedOver(ProcessCase $case, ProcessStep $step): ?int
+    {
+        return match (true) {
+            $case->subject_user_id !== null => (int) $case->subject_user_id,
+            $case->template->subject_kind !== 'employee' && $case->initiated_by !== null && ! $this->isTheirsToStart($case, $step) => (int) $case->initiated_by,
+            default => null,
+        };
+    }
+
+    /** Whether this is the first step of a case about no employee, which belongs to whoever started it. */
+    private function isTheirsToStart(ProcessCase $case, ProcessStep $step): bool
+    {
+        return $case->template->subject_kind !== 'employee'
+            && $case->initiated_by !== null
+            && $case->template->steps->first()?->is($step) === true;
+    }
+
+    /**
+     * Whoever raised a request, where its first step belongs to everybody holding a role.
+     *
+     * Any manager may raise a hiring request, so its first step names all of them. Once Priya
+     * has raised one it is hers: sent back for a wrong salary, it comes back to her, not to
+     * every manager's queue. Null where the step names its people another way, or where she could
+     * no longer raise it today: she has left, lost the role, or was covering for a manager who is
+     * back. Then the role answers as usual.
+     *
+     * @return Collection<int, User>|null
+     */
+    private function whoeverRaisedIt(ProcessCase $case, ProcessStep $step): ?Collection
+    {
+        if (($step->assignee_rule['kind'] ?? null) !== 'role_global') {
+            return null;
+        }
+
+        $raiserId = (int) $case->initiated_by;
+        $raiser = $this->nearestLevelThatCanAct($case, (array) $step->assignee_rule, null)
+            ?->first(fn (User $person): bool => (int) $person->getKey() === $raiserId);
+
+        return match (true) {
+            $raiser === null => null,
+            // Covering for a manager: as the role found them, so the record names both, and
+            // alone, because a cover does not travel on to whoever covers them.
+            $raiser->relationLoaded('coveringFor') => new Collection([$raiser]),
+            default => $this->firstLevelWithAnybody([[$raiserId]], (string) $case->template->key, null),
+        };
     }
 
     /**
@@ -300,6 +348,69 @@ final class AssigneeResolver
         // reaches the raise screen and the queue on the same day. There is no stand-in at
         // the end of it, exactly as an escalation has none.
         return $this->firstLevelWithAnybody($levels, $processKey, null) ?? new Collection;
+    }
+
+    /**
+     * Everybody who holds a role anywhere and could act today, asked before a process goes live
+     * (module 12, proposal 14). Empty for a role that does not exist.
+     *
+     * @return Collection<int, User>
+     */
+    public function whoHoldsTheRole(string $roleKey): Collection
+    {
+        foreach ($this->everyHolderOfARole($roleKey) as $holders) {
+            return $this->whichOfThemCanAct($holders, null);
+        }
+
+        return new Collection;
+    }
+
+    /**
+     * The parts of the company where a step for this role would find nobody, by the same walk a
+     * case takes, so the warning and the queue cannot disagree.
+     *
+     * Asked from the top down. A part with somebody covers everything beneath it, since the walk
+     * climbs, so nothing below it is asked about.
+     *
+     * ponytail: a few reads for each part with nobody, on a button press. Read every grant at
+     * once if a company with hundreds of uncovered parts finds it slow.
+     *
+     * @return Collection<int, OrgUnit>
+     */
+    public function partsWhereNobodyHolds(string $roleKey): Collection
+    {
+        $roleId = $this->idOfTheRoleCalled($roleKey);
+        $beneath = OrgUnit::query()->orderBy('name')->get()->groupBy(fn (OrgUnit $unit): int => (int) $unit->parent_id);
+        $toAsk = $beneath->get(0, new Collection)->all();
+        $uncovered = new Collection;
+
+        while (($unit = array_shift($toAsk)) !== null) {
+            if ($roleId !== null && $this->firstLevelWithAnybody($this->holdersOfARoleFrom($roleId, $unit), '', null) !== null) {
+                continue;
+            }
+
+            if ($unit->active) {
+                $uncovered->push($unit);
+            }
+
+            array_push($toAsk, ...$beneath->get((int) $unit->getKey(), new Collection)->all());
+        }
+
+        return $uncovered;
+    }
+
+    /** Whether the person with this work email is still here and can sign in. */
+    public function canAct(string $workEmail): bool
+    {
+        $personId = User::query()->where('work_email', $workEmail)->value('id');
+
+        return $personId !== null && $this->whichOfThemCanAct([(int) $personId], null)->isNotEmpty();
+    }
+
+    /** Who picks up a step nobody holds, or null when nobody is chosen or they can no longer act. */
+    public function theFallbackPerson(): ?User
+    {
+        return $this->whoeverStandsIn(null)->first();
     }
 
     public function isForSomebodyWithNoAccount(ProcessStep $step): bool
@@ -456,6 +567,16 @@ final class AssigneeResolver
             return;
         }
 
+        yield from $this->holdersOfARoleFrom($roleId, $unit);
+    }
+
+    /**
+     * The walk itself, from one part of the structure up.
+     *
+     * @return iterable<int, list<int>>
+     */
+    private function holdersOfARoleFrom(int $roleId, OrgUnit $unit): iterable
+    {
         $ancestorIds = $unit->ancestorIds();
 
         yield RoleAssignment::query()
@@ -589,7 +710,8 @@ final class AssigneeResolver
      * dead account simply stops appearing. And the person a case is about is never one of
      * its approvers, however they were found — a clearance somebody grants themselves on
      * their own exit is the one signature this product cannot afford to record. Nor is
-     * whoever started an onboarding: {@see self::resolve()} says which person is passed over.
+     * whoever started an onboarding or raised a hiring request: {@see self::resolve()} says
+     * which person is passed over.
      *
      * @param  list<int>  $candidateIds
      * @return Collection<int, User>
@@ -707,16 +829,22 @@ final class AssigneeResolver
      */
     private function theStandIn(ProcessCase $case, ProcessStep $step, ?int $passedOverId): Collection
     {
-        $configured = app(Settings::class)->get(self::StandInSetting);
-
-        $standIn = $this->whichOfThemCanAct(
-            $configured === null ? [] : [(int) $configured],
-            $passedOverId,
-        );
+        $standIn = $this->whoeverStandsIn($passedOverId);
 
         $this->warnOnce($case, $step, $standIn->first());
 
         return $standIn;
+    }
+
+    /** @return Collection<int, User> */
+    private function whoeverStandsIn(?int $passedOverId): Collection
+    {
+        $configured = app(Settings::class)->get(self::StandInSetting);
+
+        return $this->whichOfThemCanAct(
+            $configured === null ? [] : [(int) $configured],
+            $passedOverId,
+        );
     }
 
     /**

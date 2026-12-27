@@ -78,22 +78,10 @@ class FormDefinition extends Model
             throw ProcessRefused::onlyADraftFormGoesLive($this->name, $this->version, $this->status);
         }
 
-        if ($this->fields()->count() === 0) {
-            throw ProcessRefused::aFormWithNoQuestionsCannotGoLive($this->name, $this->version);
-        }
+        $refused = $this->whyItsQuestionsCannotGoLive();
 
-        // A list to choose from with nothing on it is a question with no answer
-        // available. Required, it leaves the step waiting for ever and the exit open;
-        // optional, it is a box nobody can put anything in.
-        $withNothingToChoose = $this->fields()
-            ->whereIn('type', FormField::TypesWithChoices)
-            ->get()
-            ->filter(fn (FormField $field): bool => $field->choices() === [])
-            ->pluck('label')
-            ->all();
-
-        if ($withNothingToChoose !== []) {
-            throw ProcessRefused::aQuestionWithNoChoicesCannotGoLive($this->name, $withNothingToChoose);
+        if ($refused !== null) {
+            throw $refused;
         }
 
         DB::transaction(function (): void {
@@ -106,5 +94,31 @@ class FormDefinition extends Model
             $this->status = self::Published;
             $this->save();
         });
+    }
+
+    /**
+     * What is wrong with the questions themselves, or null. Asked here and by the check on a
+     * process whose draft questions go live with it, so both refuse the same things.
+     */
+    public function whyItsQuestionsCannotGoLive(): ?ProcessRefused
+    {
+        $fields = $this->fields()->get();
+
+        if ($fields->isEmpty()) {
+            return ProcessRefused::aFormWithNoQuestionsCannotGoLive($this->name);
+        }
+
+        // A list to choose from with nothing on it is a question with no answer
+        // available. Required, it leaves the step waiting for ever and the exit open;
+        // optional, it is a box nobody can put anything in.
+        $withNothingToChoose = $fields
+            ->whereIn('type', FormField::TypesWithChoices)
+            ->filter(fn (FormField $field): bool => $field->choices() === [])
+            ->pluck('label')
+            ->all();
+
+        return $withNothingToChoose === []
+            ? null
+            : ProcessRefused::aQuestionWithNoChoicesCannotGoLive($this->name, array_values($withNothingToChoose));
     }
 }
