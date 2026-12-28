@@ -301,8 +301,12 @@ final class ProcessInWords
     private function condition(array $condition): string
     {
         $name = (string) ($condition['field'] ?? '');
-        $aboutThem = ($condition['source'] ?? null) === 'subject';
-        $said = ($aboutThem ? (ProcessCase::SubjectFacts[$name] ?? "\"{$name}\"") : $this->question($name))
+        $facts = match ($condition['source'] ?? null) {
+            'subject' => ProcessCase::SubjectFacts,
+            'case' => ProcessCase::ExitFacts,
+            default => null,
+        };
+        $said = ($facts === null ? $this->question($name).$this->askedOn($condition) : ($facts[$name] ?? "\"{$name}\""))
             .' '.(Comparison::Words[$condition['operator'] ?? ''] ?? 'compares in an unknown way with');
 
         if (($condition['operator'] ?? null) === 'is_set') {
@@ -313,11 +317,30 @@ final class ProcessInWords
             return $said.' '.$this->setting((string) $condition['setting']);
         }
 
-        $field = $aboutThem ? null : $this->fields()->firstWhere('key', $name);
+        $field = $facts === null ? $this->fields()->firstWhere('key', $name) : null;
 
         return $said.' '.collect(Arr::wrap($condition['value'] ?? null))
-            ->map(fn (mixed $value): string => $this->value($value, $aboutThem ? $name : null, $field))
+            ->map(fn (mixed $value): string => $this->value($value, $facts === null ? null : $name, $field))
             ->join(', ', ' or ');
+    }
+
+    /**
+     * Which step asks for the answer a step waits on, said only where several ask it in the same
+     * words. A question's own condition has no source, and looks at its own step.
+     *
+     * @param  array<string, mixed>  $condition
+     */
+    private function askedOn(array $condition): string
+    {
+        $label = $this->questions[$condition['field'] ?? ''] ?? null;
+
+        if (! isset($condition['source']) || count(array_keys($this->questions, $label, true)) < 2) {
+            return '';
+        }
+
+        $asks = $this->process->steps->first(fn (ProcessStep $step): bool => (bool) $step->form?->fields->contains('key', $condition['field']));
+
+        return " on \"{$asks?->name}\"";
     }
 
     /** A setting as the figure it stands at today, and what the Settings screen calls it. */
@@ -349,6 +372,7 @@ final class ProcessInWords
             $value === null => 'nothing',
             $unit !== null && is_numeric($value) => $unit::query()->find((int) $value)?->name ?? "one no longer here ({$value})",
             $field?->type === FormField::Money && is_numeric($value) => $this->money($value),
+            $fact === 'employment_ended_by' && isset(ProcessCase::WaysEmploymentEnds[$value]) => lcfirst(ProcessCase::WaysEmploymentEnds[$value]),
             is_scalar($value) => (string) (collect((array) $field?->options)->firstWhere('value', $value)['label'] ?? $value),
             default => 'something this page cannot describe',
         };

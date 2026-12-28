@@ -18,10 +18,11 @@ use Illuminate\Support\Str;
 
 /**
  * The steps of a draft and the questions under them, as the screen that edits them holds them, and
- * the one way they are written back (module 12 steps 2 and 3).
+ * the one way they are written back (module 12 steps 2 to 4).
  *
- * What no box covers yet, a step's conditions, letters, posts and tickets and when a question is
- * asked, is carried from the stored row and saved as it was.
+ * What no box covers yet, a step's letters, posts and tickets, is carried from the stored row and
+ * saved as it was. When a step opens and a question is asked is turned into boxes and back by
+ * {@see ConditionBoxes}.
  *
  * Steps are told apart by their own row while somebody moves them about, because other steps
  * refer to them by number: "send it back to step 3" has to follow step 3 to wherever it goes.
@@ -73,8 +74,10 @@ final class DraftSteps
     {
         $above = null;
         $rows = [];
+        $types = $this->types([]);
 
         foreach ($this->stored as $step) {
+            [$opens, $opensIf] = ConditionBoxes::open($step->open_conditions, $types, true);
             $hours = $step->sla_hours;
             $inDays = $hours === null || $hours % 24 === 0;
 
@@ -82,6 +85,8 @@ final class DraftSteps
                 'id' => $step->getKey(),
                 'name' => $step->name,
                 'beside' => $above?->group_no === $step->group_no,
+                'opens' => $opens,
+                'opens_if' => $opensIf,
                 ...$this->whoIsIn('', (array) $step->assignee_rule),
                 'besides' => array_values(array_diff((array) $step->allowed_outcomes, ['approved'])),
                 // The clock counts a working day as twenty-four hours.
@@ -134,6 +139,17 @@ final class DraftSteps
     public function itsAnswersAreFixed(?ProcessStep $step): bool
     {
         return $step !== null && ($step->answers() !== null || $this->startsIt($step));
+    }
+
+    /** Why a step has to open every time, whatever a condition says, or null where that is the company's to choose. */
+    public function whyItAlwaysOpens(?ProcessStep $step): ?string
+    {
+        return match (true) {
+            $step === null => null,
+            $this->startsIt($step), $this->asksWhatStartXReads($step) => 'It has to open every time, because StartX uses its answers later.',
+            $this->draft->key === Onboarding::Process && $step->createsThePerson() => 'It has to open every time, because it adds the employee.',
+            default => null,
+        };
     }
 
     /** Whether this step is answered as the case opens. An exit has none: raising it answers nothing. */
@@ -300,9 +316,8 @@ final class DraftSteps
             $rows = collect($rows)->values()
                 ->unique(fn (array $row, int $at): int|string => $this->stored($row['id'] ?? null)?->getKey() ?? "new {$at}")
                 ->values()->all();
+            $this->refuseLosingWhatIsNeeded($rows);
             $steps = $this->stepsFrom($rows);
-
-            $this->refuseLosingWhatIsNeeded($steps);
             $this->number($steps, $rows);
 
             $asked = $this->stored->pluck('form_definition_id')->filter()->all();
@@ -324,10 +339,12 @@ final class DraftSteps
      * Asked on the screen as somebody presses delete, and again here, because a browser can leave
      * a row out without pressing it.
      *
-     * @param  Collection<int, ProcessStep>  $steps
+     * @param  array<array<string, mixed>>  $rows
      */
-    private function refuseLosingWhatIsNeeded(Collection $steps): void
+    public function refuseLosingWhatIsNeeded(array $rows): void
     {
+        $steps = $this->stepsFrom($rows);
+
         $refuse = function (string $named, array $why): void {
             if ($why !== []) {
                 throw ProcessRefused::thatStays($named, $why);
@@ -386,16 +403,25 @@ final class DraftSteps
         );
 
         return FormDefinition::nextVersion(
-            $was === null || $isShared ? $this->draft->key.'_'.$this->madeUpKey() : $was->key,
+            $was === null || $isShared ? self::madeUpKey($this->draft->key.'_') : $was->key,
             $was->name ?? $step->name,
             $form->fields->map(fn (FormField $question): array => $question->only($question->getFillable()))->all(),
         );
     }
 
-    /** A name nothing reads by itself, for what the company adds: letters and digits only. */
-    private function madeUpKey(): string
+    /**
+     * A name nothing reads by itself, for what the company adds: letters and digits only. Given as
+     * a question or a choice is added, so that a condition can name it before the first save.
+     */
+    public static function madeUpKey(string $starting = ''): string
     {
-        return Str::lower(Str::random(12));
+        return $starting.Str::lower(Str::random(12));
+    }
+
+    /** The name a row was given as it was added. Anything else a browser sends is not taken. */
+    private function newKey(mixed $given, string $starting = ''): string
+    {
+        return is_string($given) && preg_match("/^{$starting}[a-z0-9]{12}$/D", $given) === 1 ? $given : self::madeUpKey($starting);
     }
 
     private function read(): void
@@ -409,7 +435,31 @@ final class DraftSteps
      */
     private function stepsFrom(array $rows): Collection
     {
-        return collect($rows)->values()->map($this->stepFrom(...));
+        $rows = array_values($rows);
+        $steps = collect($rows)->map($this->stepFrom(...));
+
+        // After every question has been read, because a step may wait for an answer on another.
+        $types = $this->types($steps);
+
+        return $steps->each(fn (ProcessStep $step, int $at): mixed => $step->open_conditions = ConditionBoxes::close(
+            $rows[$at]['opens'] ?? null,
+            (array) ($rows[$at]['opens_if'] ?? []),
+            $step->open_conditions,
+            $types,
+            true,
+        ));
+    }
+
+    /**
+     * What kind of answer each question takes, by the key it is read under. One taken off the
+     * screen is still here by what is stored, so that what depends on it is found.
+     *
+     * @param  iterable<ProcessStep>  $steps
+     * @return array<string, string>
+     */
+    private function types(iterable $steps): array
+    {
+        return $this->stored->concat($steps)->flatMap(fn (ProcessStep $step): iterable => $step->form?->fields ?? [])->pluck('type', 'key')->all();
     }
 
     /**
@@ -477,7 +527,17 @@ final class DraftSteps
         // A browser could send one question twice, and two answers cannot be kept under one key.
         $questions = collect($rows)
             ->map(fn (array $row): FormField => $this->questionFrom($row, $stored))
-            ->unique('key', true)
+            ->unique('key', true);
+
+        $types = [...$was->pluck('type', 'key'), ...$questions->pluck('type', 'key')];
+        $questions = $questions
+            ->each(fn (FormField $question, int|string $at): mixed => $question->visible_if = ConditionBoxes::close(
+                $rows[$at]['asked'] ?? null,
+                (array) ($rows[$at]['asked_if'] ?? []),
+                $question->visible_if,
+                $types,
+                false,
+            ))
             ->values();
 
         $isAsItWas = $questions->map->getKey()->all() === $was->map->getKey()->all()
@@ -513,7 +573,7 @@ final class DraftSteps
     {
         $stored = $this->storedQuestion($step, $row['id'] ?? null);
         $question = $stored === null ? new FormField([
-            'key' => 'q_'.$this->madeUpKey(), 'type' => (string) ($row['type'] ?? ''), 'required' => false, 'options' => [], 'validation' => [],
+            'key' => $this->newKey($row['key'] ?? null, 'q_'), 'type' => (string) ($row['type'] ?? ''), 'required' => false, 'options' => [], 'validation' => [],
         ]) : clone $stored;
 
         $question->label = trim((string) ($row['label'] ?? ''));
@@ -558,7 +618,7 @@ final class DraftSteps
             // The person's job record knows only these, so one made up here would be kept on it as nonsense.
             ->filter(fn (array $row): bool => $question->key !== NewEmployee::EmploymentType || $stored->has($row['value'] ?? ''))
             ->map(fn (array $row): array => [
-                ...$stored->get($row['value'] ?? '') ?? ['value' => $this->madeUpKey()],
+                ...$stored->get($row['value'] ?? '') ?? ['value' => $this->newKey($row['value'] ?? null)],
                 'label' => trim((string) ($row['label'] ?? '')),
             ])
             ->unique('value', true)
@@ -569,8 +629,11 @@ final class DraftSteps
     /** @return array<string, mixed> what the boxes of one question open with */
     private function questionRow(FormField $question): array
     {
+        [$asked, $askedIf] = ConditionBoxes::open($question->visible_if, $this->types([]), false);
+
         return [
             'id' => $question->getKey(),
+            'key' => $question->key,
             'label' => $question->label,
             'type' => $question->type,
             'required' => $question->required,
@@ -582,6 +645,8 @@ final class DraftSteps
                 fn (array $option): array => ['value' => $option['value'], 'label' => $option['label'] ?? $option['value']],
                 (array) $question->options,
             ),
+            'asked' => $asked,
+            'asked_if' => $askedIf,
         ];
     }
 
@@ -749,7 +814,7 @@ final class DraftSteps
 
         $why = $this->besideIt($question, $step, $steps)
             ->filter(fn (FormField $other): bool => $this->conditions($other->visible_if)->contains('field', $question->key))
-            ->map(fn (FormField $other): string => "Whether \"{$other->label}\" is asked depends on it. Delete that question first.")
+            ->map(fn (FormField $other): string => "Whether \"{$other->label}\" is asked depends on it. Change when that one is asked, or delete it, first.")
             ->values();
 
         if (! $this->isAskedElsewhere($question, $step, $steps)) {

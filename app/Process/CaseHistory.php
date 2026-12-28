@@ -129,6 +129,12 @@ class CaseHistory
             ->map(function (ProcessStep $step) use ($case, $done, $open, $reached, $running, $stopped): array {
                 $row = $done[$step->sequence] ?? null;
 
+                // A link nobody answered, for a step a correction then made unneeded. Its row
+                // stays behind, and the step was skipped like any other.
+                if ($row?->acted_at === null && $row?->assignee_id === null && ! $stopped && ! in_array((int) $step->sequence, $open, true)) {
+                    $row = null;
+                }
+
                 if ($row !== null) {
                     // A step that sent the case back is the one row that stops describing
                     // where the case is. Once the correction has come forward past it, it
@@ -491,7 +497,11 @@ class CaseHistory
             ];
         }
 
-        if ($running) {
+        // Every step waiting now is in one group. One in it or before it that is neither waiting
+        // nor answered has been skipped, and only one behind it is still to come.
+        $now = $case->template->steps->whereIn('sequence', $open)->min('group_no');
+
+        if ($running && ($now === null || $step->group_no > $now)) {
             return [
                 'said' => 'Not yet. It opens when the steps in front of it are done.',
                 'tone' => 'later',

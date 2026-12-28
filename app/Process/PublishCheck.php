@@ -12,6 +12,7 @@ use App\Models\ProcessTemplate;
 use App\Models\SettlementLine;
 use App\Settings\SettingDeclaration;
 use App\Settings\Settings;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 
 /**
@@ -33,8 +34,8 @@ use Illuminate\Support\Collection;
  */
 final readonly class PublishCheck
 {
-    /** What a condition may ask about. `subject` facts are frozen onto the case at open. */
-    private const Sources = ['payload', 'subject'];
+    /** What a condition may ask about: an earlier answer, the person, or the exit itself. */
+    private const Sources = ['payload', 'subject', 'case'];
 
     /*
      * The operators, the four that need a number and the two that need a list all live on
@@ -375,11 +376,21 @@ final readonly class PublishCheck
             $problems[] = $this->at($step)." answers the {$name}, which only a step answered through a link can do.";
         }
 
-        $issuedBefore = $this->template->steps->contains(fn (ProcessStep $earlier): bool => $earlier->group_no < $step->group_no
+        $issuedBy = $this->template->steps->filter(fn (ProcessStep $earlier): bool => $earlier->group_no < $step->group_no
             && in_array($kind, $earlier->issues(), true));
 
-        if (! $issuedBefore) {
+        if ($issuedBy->isEmpty()) {
             $problems[] = $this->at($step)." answers the {$name}, and no step before it issues one.";
+        }
+
+        // Skipped while its answer is still asked for, there is nothing to answer and the case waits
+        // for ever. Where several steps issue it, they may share the cases out between them.
+        $issues = $issuedBy->count() === 1 ? $issuedBy->first() : null;
+
+        if (array_filter((array) $issues?->open_conditions) !== [] && $issues->open_conditions != $step->open_conditions) {
+            $problems[] = "{$this->at($issues)} issues the {$name} and opens only in some cases, and {$this->at($step)} does not open "
+                .'in the same ones. Somebody could be asked to answer a letter nobody sent, and the case would never finish. '
+                .'Choose the same under "When it opens" on both.';
         }
 
         if (array_diff((array) $step->allowed_outcomes, ['approved', 'sent_back']) !== []) {
@@ -872,7 +883,7 @@ final readonly class PublishCheck
 
         if (! in_array($source, self::Sources, true)) {
             $problems[] = "{$at} has a condition about \"".$this->readable($source).'". A condition can only ask about an '
-                .'earlier answer or about the person the case is for.';
+                .'earlier answer or about the person the case is for, or about how they are leaving.';
         }
 
         if (! is_string($field) || trim($field) === '') {
@@ -909,6 +920,10 @@ final readonly class PublishCheck
                 .'this system knows about anybody. It knows '.implode(', ', ProcessCase::SubjectFacts).'.';
         }
 
+        if ($source === 'case') {
+            array_push($problems, ...$this->problemsWithHowTheyAreLeaving($at, $condition));
+        }
+
         if ($source === 'payload' && is_string($field) && trim($field) !== '') {
             array_push($problems, ...$this->problemsWithTheAnswerItWaitsFor($step, $field, $operator, $asked));
         }
@@ -916,6 +931,42 @@ final readonly class PublishCheck
         array_push($problems, ...$this->problemsWithWhatItComparesAgainst($step, $condition));
 
         return $problems;
+    }
+
+    /**
+     * A condition on how somebody is leaving that could never be true (module 12 step 4).
+     *
+     * @param  array<mixed>  $condition
+     * @return list<string>
+     */
+    private function problemsWithHowTheyAreLeaving(string $at, array $condition): array
+    {
+        if ($this->template->subject_kind !== 'employee') {
+            return ["{$at} asks how somebody is leaving, and nobody is leaving on this process."];
+        }
+
+        $field = $condition['field'] ?? null;
+        $operator = $condition['operator'] ?? null;
+
+        if (is_string($field) && trim($field) !== '' && ! array_key_exists($field, ProcessCase::ExitFacts)) {
+            return ["{$at} asks \"".$this->readable($field).'" about the exit, which is not something this system knows '
+                .'about an exit. It knows '.implode(', ', ProcessCase::ExitFacts).'.'];
+        }
+
+        if (array_key_exists('setting', $condition)) {
+            return ["{$at} compares how they are leaving with a company setting, and no setting holds a way of leaving."];
+        }
+
+        if (in_array($operator, self::OrderingOperators, true)) {
+            return ["{$at} asks whether how they are leaving ".$this->inWords($operator).' something. There is no larger or smaller way of leaving.'];
+        }
+
+        return collect(Arr::wrap($condition['value'] ?? []))
+            ->reject(fn (mixed $way): bool => is_string($way) && array_key_exists($way, ProcessCase::WaysEmploymentEnds))
+            ->map(fn (mixed $way): string => "{$at} asks whether how they are leaving is \"".$this->readable($way).'", which is not one '
+                .'of the ways there are: '.strtolower(implode(', ', ProcessCase::WaysEmploymentEnds)).'.')
+            ->values()
+            ->all();
     }
 
     /**

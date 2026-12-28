@@ -80,6 +80,13 @@ class ProcessCase extends Model
     ];
 
     /**
+     * What a condition may ask about the exit itself (module 12 step 4), by its column here. Not
+     * one of the facts above, because it is read as it stands rather than as it stood at open: HR
+     * may correct it while the exit runs, and the steps follow.
+     */
+    public const ExitFacts = ['employment_ended_by' => 'how they are leaving'];
+
+    /**
      * The candidate's contact details, by the names the person's record keeps them under
      * (P15). Every link to a candidate goes to the latest answer to the first, and a link
      * step asking either shows the latest answer back to be corrected (P4).
@@ -440,6 +447,12 @@ class ProcessCase extends Model
     public function events(): HasMany
     {
         return $this->hasMany(CaseEvent::class, 'case_id')->orderBy('id');
+    }
+
+    /** Each time HR corrected this exit's last day or how it ends, oldest first. */
+    public function corrections(): HasMany
+    {
+        return $this->events()->where('type', 'case_amended');
     }
 
     /**

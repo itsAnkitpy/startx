@@ -2,6 +2,7 @@
 
 namespace App\Process;
 
+use App\Models\CaseEvent;
 use App\Models\CaseStep;
 use App\Models\EmploymentRecord;
 use App\Models\Office;
@@ -124,6 +125,10 @@ final class AvailableSteps
             'hiringRequest.liveSteps',
         ]);
 
+        // Only where a step depends on how somebody is leaving can a correction open one, so no
+        // other list pays for this read.
+        $cases->filter(fn (ProcessCase $case): bool => $this->asksHowTheyAreLeaving($case))->loadMissing('corrections');
+
         return $this->withManagersToEscalateTo(
             $cases->flatMap(fn (ProcessCase $case) => $this->forOneCase($case))
         );
@@ -163,6 +168,15 @@ final class AvailableSteps
             ->map(fn (CaseStep $row): CarbonImmutable => CarbonImmutable::parse($row->acted_at))
             ->max();
 
+        // When a correction to how they are leaving opened each step it opened. It waits from then,
+        // for the same reason: the group before it may have finished weeks ago.
+        $openedByACorrection = $case->relationLoaded('corrections')
+            ? $case->corrections->mapWithKeys(fn (CaseEvent $event): array => array_fill_keys(
+                (array) ($event->payload['opened'] ?? []),
+                CarbonImmutable::parse($event->created_at),
+            ))
+            : collect();
+
         $available = [];
 
         // The moment the group being looked at became everybody's turn. It starts as the
@@ -174,13 +188,13 @@ final class AvailableSteps
             $groupPasses = true;
 
             foreach ($group as $step) {
+                $attempt = $live->get($step->sequence);
+
                 // A step whose conditions are not met is skipped. It passes the gate and
                 // contributes no waiting time, because nobody ever waited on it.
-                if (! $this->conditionsAreMet($step, $case, $answers)) {
+                if (! $this->conditionsAreMet($step, $case, $answers, $this->isBegun($attempt))) {
                     continue;
                 }
-
-                $attempt = $live->get($step->sequence);
 
                 if ($attempt !== null && in_array($attempt->outcome, CaseStep::PassingOutcomes, true)) {
                     $closedAt = CarbonImmutable::parse($attempt->acted_at);
@@ -191,7 +205,7 @@ final class AvailableSteps
 
                 $groupPasses = false;
                 $available[] = $this->withItsClock(
-                    new AvailableStep($case, $step, $lastSentBack?->greaterThan($since) ? $lastSentBack : $since, $attempt),
+                    new AvailableStep($case, $step, collect([$since, $lastSentBack, $openedByACorrection->get($step->sequence)])->filter()->max(), $attempt),
                     $calendar
                 );
             }
@@ -366,8 +380,9 @@ final class AvailableSteps
      * true. No sets means the step is always wanted, which is the ordinary case.
      *
      * @param  array<string, mixed>  $answers
+     * @param  bool  $begun  whether somebody has already started it, see {@see self::isBegun()}
      */
-    private function conditionsAreMet(ProcessStep $step, ProcessCase $case, array $answers): bool
+    private function conditionsAreMet(ProcessStep $step, ProcessCase $case, array $answers, bool $begun = false): bool
     {
         $sets = $step->open_conditions ?? [];
 
@@ -376,7 +391,7 @@ final class AvailableSteps
         }
 
         foreach ($sets as $set) {
-            if ($this->setHolds((array) $set, $case, $answers)) {
+            if ($this->setHolds((array) $set, $case, $answers, $begun)) {
                 return true;
             }
         }
@@ -385,13 +400,32 @@ final class AvailableSteps
     }
 
     /**
+     * Whether somebody has picked this step up, put it on hold or answered it. Correcting how the
+     * person is leaving takes no such work away: the step stays with whoever has it, and one
+     * already answered still counts. A link sent and not answered is not begun, and neither is a
+     * step that sent the case back, which is asked for again as the case then stands.
+     */
+    private function isBegun(?CaseStep $attempt): bool
+    {
+        return $attempt !== null
+            && $attempt->outcome !== 'sent_back'
+            && ($attempt->assignee_id !== null || $attempt->outcome !== null);
+    }
+
+    private function asksHowTheyAreLeaving(ProcessCase $case): bool
+    {
+        return $case->template->steps
+            ->contains(fn (ProcessStep $step): bool => collect($step->open_conditions)->flatten(1)->contains('source', 'case'));
+    }
+
+    /**
      * @param  array<mixed>  $set
      * @param  array<string, mixed>  $answers
      */
-    private function setHolds(array $set, ProcessCase $case, array $answers): bool
+    private function setHolds(array $set, ProcessCase $case, array $answers, bool $begun): bool
     {
         foreach ($set as $condition) {
-            if (! $this->conditionHolds((array) $condition, $case, $answers)) {
+            if (! $this->conditionHolds((array) $condition, $case, $answers, $begun)) {
                 return false;
             }
         }
@@ -403,23 +437,20 @@ final class AvailableSteps
      * One `{source, field, operator, value}` comparison, and nothing beyond it. No
      * brackets, no nesting, no expressions, no eval.
      *
-     * **Nothing here reads live data.** A `subject` question is answered from the
+     * **Nothing about the person is read live.** A `subject` question is answered from the
      * snapshot taken when the case opened, and a client setting from the copy frozen
      * beside it. Rakesh managed three people when he resigned, so his exit needs a
      * handover step; on day two the exit's own succession moves those three onto
      * Chandni, and asking again would delete the handover step with nothing on the
      * record saying it was ever expected.
      *
-     * An unanswered field makes every comparison false, so the step it guards is
-     * skipped — and a skipped approval reads exactly like a given one.
+     * How they are leaving (`case`, module 12 step 4) is the one thing read as it stands now,
+     * because a wrong one is corrected while the exit runs: somebody recorded as resigning who
+     * is retiring needs the retirement's steps from then on.
      *
-     * **Publishing does not yet refuse the two ways a condition can be permanently
-     * unanswerable** — a field no form collects, and a field collected in the step's own
-     * group or later. {@see PublishCheck} says so in its own words: the refusal needs to
-     * know which step collects which field, and that is module 04's table. Until it
-     * lands, a template can be published whose condition can never be true, and the step
-     * behind it silently never happens. Wiring that refusal is module 04's, and this is
-     * the sentence that says why it cannot be skipped.
+     * An unanswered field makes every comparison false, so the step it guards is
+     * skipped — and a skipped approval reads exactly like a given one. {@see PublishCheck}
+     * refuses a question nothing could have answered by then.
      *
      * Only the two sides are worked out here. The comparison itself is {@see Comparison},
      * shared with the conditions on a question, so `is_set` cannot come to mean one thing
@@ -428,13 +459,20 @@ final class AvailableSteps
      * @param  array<mixed>  $condition
      * @param  array<string, mixed>  $answers
      */
-    private function conditionHolds(array $condition, ProcessCase $case, array $answers): bool
+    private function conditionHolds(array $condition, ProcessCase $case, array $answers, bool $begun): bool
     {
         $field = $condition['field'] ?? null;
+        $source = $condition['source'] ?? null;
 
-        $asked = ($condition['source'] ?? null) === 'subject'
-            ? (array) ($case->subject_facts_snapshot ?? [])
-            : $answers;
+        if ($source === 'case' && $begun) {
+            return true;
+        }
+
+        $asked = match ($source) {
+            'subject' => (array) ($case->subject_facts_snapshot ?? []),
+            'case' => $case->only(array_keys(ProcessCase::ExitFacts)),
+            default => $answers,
+        };
 
         $right = array_key_exists('setting', $condition)
             ? ((array) ($case->settings_snapshot ?? []))[$condition['setting']] ?? null

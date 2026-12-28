@@ -15,9 +15,7 @@ use App\Process\ProcessInWords;
 use App\Process\PublishCheck;
 use App\Process\StarterProcesses;
 use App\Tenancy\TenantContext;
-use Filament\Actions\Testing\TestAction;
 use Illuminate\Support\Collection;
-use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 /*
@@ -36,45 +34,6 @@ beforeEach(function () {
 
     $this->actingAs($this->anjali);
 });
-
-/** The path to a question's boxes: `data.steps.<its step>.questions.<its key>`. One just added has no words. */
-function theQuestion(Testable $page, string $step, ?string $words): string
-{
-    $path = theBoxOf($page, $step).'.questions';
-    $key = collect($page->get($path))->search(fn (array $row): bool => $row['label'] === $words);
-
-    expect($key)->not->toBeFalse("\"{$step}\" has no question \"{$words}\" on the page.");
-
-    return "{$path}.{$key}";
-}
-
-/** One of the buttons on the row at this path: `delete`, `moveUp` or `moveDown`. */
-function onTheRowAt(string $path, string $button): TestAction
-{
-    return TestAction::make($button)
-        ->schemaComponent(str($path)->after('data.')->beforeLast('.')->toString())
-        ->arguments(['item' => str($path)->afterLast('.')->toString()]);
-}
-
-/** Press "Add a question" on a step and fill it in. */
-function addAQuestion(Testable $page, string $step, string $words, string $type, array $boxes = []): string
-{
-    $page->callAction(TestAction::make('add')->schemaComponent(str(theBoxOf($page, $step))->after('data.').'.questions'));
-    $path = theQuestion($page, $step, null);
-    $page->set("{$path}.type", $type);
-
-    foreach (['label' => $words, ...$boxes] as $box => $value) {
-        $page->set("{$path}.{$box}", $value);
-    }
-
-    return $path;
-}
-
-/** @return Collection<string, FormField> what a step asks as it is stored, by its words */
-function questionsOf(ProcessTemplate $process, string $step): Collection
-{
-    return collect($process->steps()->where('name', $step)->sole()->form?->fields)->keyBy('label');
-}
 
 /*
 | Changing them
@@ -604,12 +563,17 @@ it('says who can read the answers of each step', function (string $process, stri
     'a clearance' => ['exit', 'Manager clearance', 'Whoever answers this step sees these answers until it is done.'],
 ]);
 
-it('says in words when a question is asked, and saves that back untouched', function () {
+it('says when a question is asked, and saves that back untouched', function () {
     TenantContext::run($this->company, function () {
         $draft = starter('exit');
         $was = questionsOf($draft, 'Admin clearance')['What did not come back, and why']->visible_if;
-        $page = editingTheDraft($draft)->assertSee('Only if "ID card and keys returned" is no.');
-        $page->set(theQuestion($page, 'Admin clearance', 'What did not come back, and why').'.label', 'What is missing')->call('save')->assertHasNoFormErrors();
+        $page = editingTheDraft($draft);
+        $path = theQuestion($page, 'Admin clearance', 'What did not come back, and why');
+
+        expect($page->get("{$path}.asked"))->toBe('all')
+            ->and(array_values($page->get("{$path}.asked_if"))[0])->toMatchArray(['about' => 'payload.id_card_returned', 'how' => 'no']);
+
+        $page->set("{$path}.label", 'What is missing')->call('save')->assertHasNoFormErrors();
 
         expect(questionsOf($draft, 'Admin clearance')['What is missing']->visible_if)->toEqual($was);
     });

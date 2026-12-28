@@ -1114,7 +1114,13 @@ final class CaseEngine
      *
      * A moved date tells everybody holding an open step, the leaver and whoever raised it,
      * with the new deadline — see {@see self::tellEverybodyOnIt()}. A corrected ending alone
-     * tells nobody: nobody's work is due on a different day.
+     * tells nobody whose work was already open: none of it is due on a different day.
+     *
+     * **A corrected ending can open steps and skip others** (module 12 step 4), because a step
+     * may open only for some ways of leaving. A step it opens reaches its people as any step
+     * does, and its time runs from now. A step nobody has begun that is no longer wanted goes
+     * from the queues, and the exit finishes if it was the last. Work somebody has begun stays,
+     * see {@see AvailableSteps}.
      *
      * @param  string|null  $employmentEndedBy  one of {@see ProcessCase::WaysEmploymentEnds}, or null to keep it
      * @return bool whether anything changed
@@ -1170,6 +1176,8 @@ final class CaseEngine
             // Read now: once the database refuses the save below, nothing more can be asked
             // of it inside this write, the person's name included.
             $leaver = $case->subject;
+            $openBefore = $this->reader->for($case);
+            $alreadyOpen = $openBefore->map(fn (AvailableStep $step): int => (int) $step->step->sequence)->all();
 
             [$statutoryDueAt, $gratuityDueAt] = $this->deadlinesCountedFrom($from, $office, $record, $endedBy);
 
@@ -1199,16 +1207,28 @@ final class CaseEngine
                 'reason' => $reason,
                 'counted_against' => $office->name,
                 'open_steps' => $this->stepsWhoseDeadlineJustMoved($case),
+                'opened' => $this->reader->for($case)->map(fn (AvailableStep $step): int => (int) $step->step->sequence)->diff($alreadyOpen)->values()->all(),
             ]);
 
+            // The line just written is what says when each new step opened.
+            $case->unsetRelation('corrections');
+            [$wasOpen, $opened] = $this->reader->for($case)
+                ->partition(fn (AvailableStep $step): bool => in_array((int) $step->step->sequence, $alreadyOpen, true));
+
             if ($dateMoves) {
-                $this->tellEverybodyOnIt($case, $this->reader->for($case), $by, TemplateCatalogue::LastDayMovedSubject, TemplateCatalogue::LastDayMovedWorkingOnIt, [
+                // Whoever has picked a step up still has it, even with a new one now in front of it.
+                $this->tellEverybodyOnIt($case, $wasOpen->concat($openBefore->filter->isPickedUp()), $by, TemplateCatalogue::LastDayMovedSubject, TemplateCatalogue::LastDayMovedWorkingOnIt, [
                     'case.last_working_day_was' => $wasFrom,
                     'case.last_working_day' => $from->format('j F Y'),
                     'case.deadline' => $statutoryDueAt->format('j F Y'),
                     'case.changed_by' => $by->name,
                     'case.reason' => $reason,
                 ]);
+            }
+
+            if ($endedBy !== $before['employment_ended_by']) {
+                $this->tellWhoseTurnItIs($opened, null, $by);
+                $this->closeIfNothingIsOutstanding($case, $by);
             }
 
             return true;

@@ -80,3 +80,29 @@ it('adds, moves and deletes questions inside a step, and reads them back on the 
         ->assertDontSee('Anything IT wants on the record')
         ->assertNoSmoke();
 });
+
+it('chooses when a step opens, line by line, and reads it back on the process page', function () {
+    $this->seed(VertexSeeder::class);
+    $live = TenantContext::run(
+        Tenant::query()->where('slug', 'vertex')->sole(),
+        fn (): int => ProcessTemplate::query()->where('key', 'exit')->where('status', ProcessTemplate::Published)->sole()->getKey(),
+    );
+
+    $it = theRowHeaded('. IT clearance');
+    $line = fn (int $at, string $box): string => "{$it} tr:nth-child({$at}) select[id*=\"opens_if\"][id$=\".{$box}\"]";
+
+    browseAs(personAt('vertex', 'meera'), "/admin/processes/{$live}")
+        ->click('Edit')
+        ->click("{$it} > .fi-fo-repeater-item-header")
+        ->select("{$it} select[id$=\".opens\"]", 'Only if any of these is true')
+        ->select($line(1, 'about'), 'How they are leaving')
+        ->click("{$it} button[wire\\:click*=\"opens_if\"]")
+        // One line right after the other: the page sends them as one change if it can, and the second is not heard.
+        ->select($line(1, 'one'), 'Dismissal')
+        ->select($line(2, 'about'), 'Whether they hold any equipment')
+        ->assertSee('As it stood when the exit started.')
+        ->click('Save changes')
+        ->assertSee('Draft saved. It is not live yet.')
+        ->assertSee('Only if how they are leaving is dismissal, or whether they hold any equipment is yes. Otherwise it is skipped.')
+        ->assertNoSmoke();
+});

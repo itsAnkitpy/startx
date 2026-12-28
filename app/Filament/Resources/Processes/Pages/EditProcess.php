@@ -5,12 +5,14 @@ namespace App\Filament\Resources\Processes\Pages;
 use App\Exceptions\ProcessRefused;
 use App\Filament\Resources\Processes\ProcessResource;
 use App\Models\FormField;
+use App\Models\ProcessCase;
 use App\Models\ProcessStep;
 use App\Models\ProcessTemplate;
 use App\Models\Role;
 use App\Models\SettlementLine;
 use App\Models\User;
 use App\Process\AssigneeResolver;
+use App\Process\ConditionBoxes;
 use App\Process\DraftSteps;
 use App\Process\NewEmployee;
 use App\Process\ProcessInWords;
@@ -28,6 +30,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Schemas\Components\Component;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -40,7 +43,8 @@ use Livewire\Attributes\Locked;
 
 /**
  * The steps of a draft: added, renamed, moved, deleted, and who does each, what they may answer,
- * how long they have (module 12 step 2) and the questions they answer (step 3).
+ * how long they have (module 12 step 2), the questions they answer (step 3), and when a step opens
+ * and a question is asked (step 4).
  *
  * Mistakes are allowed here and refused at "Make live", so somebody can stop halfway. What is
  * refused here is only what could not be put back: deleting a step or a question something needs,
@@ -97,6 +101,9 @@ class EditProcess extends EditRecord
 
     /** @var array<string, string>|null */
     private ?array $colleagues = null;
+
+    /** @var array<string, array<int, string>> the company's employees, departments, designations and offices, by the kind that picks one */
+    private array $picks = [];
 
     /** @var array<string, int> which steps ran together before any was moved, by their key on the page */
     #[Locked]
@@ -171,6 +178,17 @@ class EditProcess extends EditRecord
                         ->live()
                         ->hidden(fn (Toggle $component): bool => $this->isFirst($component)),
 
+                    ...$this->onlyInSomeCases(
+                        'opens',
+                        'opens_if',
+                        'When it opens',
+                        fn (Get $get): ?string => $this->steps()->whyItAlwaysOpens($this->steps()->stored($get('id'))),
+                        fn (Get $get): ?array => $this->steps()->stored($get('id'))?->open_conditions,
+                    ),
+
+                    $this->said('only_if', 'As it is now')
+                        ->visible(fn (Get $get): bool => $get('opens') === ConditionBoxes::AsItIs),
+
                     ...$this->whoDoesIt(),
 
                     CheckboxList::make('besides')
@@ -190,11 +208,8 @@ class EditProcess extends EditRecord
                         ->description('You cannot change these here yet. They stay as they are.')
                         ->compact()
                         ->columnSpanFull()
-                        ->visible(fn (Get $get): bool => collect(['only_if', 'does'])->contains(fn (string $part): bool => filled($this->inWords($get('id'))[$part] ?? null)))
-                        ->schema([
-                            $this->said('only_if', 'When it opens'),
-                            $this->said('does', 'What it does by itself')->bulleted(),
-                        ]),
+                        ->visible(fn (Get $get): bool => filled($this->inWords($get('id'))['does'] ?? null))
+                        ->schema([$this->said('does', 'What it does by itself')->bulleted()]),
                 ]),
         ]);
     }
@@ -335,6 +350,8 @@ class EditProcess extends EditRecord
             ->columnSpanFull()
             ->schema([
                 Hidden::make('id'),
+                // What its answers are read under, given now so that a condition can name it before the first save.
+                Hidden::make('key')->default(fn (): string => DraftSteps::madeUpKey('q_')),
 
                 TextInput::make('label')
                     ->label('Question')
@@ -425,7 +442,7 @@ class EditProcess extends EditRecord
                         fn (array $row, Get $get): ?string => $this->itsChoicesAreFixed($get) ? 'Once this is live, only "Reset" brings it back.' : null,
                     ))
                     ->schema([
-                        Hidden::make('value'),
+                        Hidden::make('value')->default(fn (): string => DraftSteps::madeUpKey()),
                         TextInput::make('label')
                             ->label('Choice')
                             ->required()
@@ -435,13 +452,271 @@ class EditProcess extends EditRecord
                     ->visible(fn (Get $get): bool => in_array($get('type'), FormField::TypesWithChoices, true))
                     ->columnSpanFull(),
 
+                ...$this->onlyInSomeCases(
+                    'asked',
+                    'asked_if',
+                    'When it is asked',
+                    fn (Get $get): ?string => ($why = $this->whyItMustBeAnswered($get)) === null ? null : "It has to be asked every time. {$why}",
+                    fn (Get $get): ?array => $this->storedQuestion($get)?->visible_if,
+                ),
+
                 TextEntry::make('asked_only_if')
-                    ->label('When it is asked')
+                    ->label('As it is now')
                     ->state(fn (Get $get): ?string => $this->askedOnlyIf($get))
-                    ->helperText('You cannot change this here yet. It stays as it is.')
-                    ->visible(fn (Get $get): bool => $this->askedOnlyIf($get) !== null)
+                    ->visible(fn (Get $get): bool => $get('asked') === ConditionBoxes::AsItIs)
                     ->columnSpanFull(),
             ]);
+    }
+
+    /**
+     * When a step opens, or a question is asked: always, or only in the cases its lines say.
+     *
+     * Not shown where there is nothing yet to look at, such as on the first question of a step. One
+     * stored with a condition always shows it, or taking the condition off would not be saved.
+     *
+     * @param  callable(Get): ?string  $whyAlways  the reason it cannot depend on anything, or null
+     * @param  callable(Get): ?array  $stored  the condition as it was stored
+     * @return list<Component>
+     */
+    private function onlyInSomeCases(string $choice, string $lines, string $label, callable $whyAlways, callable $stored): array
+    {
+        $isOffered = fn (Component $component, Get $get): bool => $get($choice) !== ConditionBoxes::Always
+            || filled($stored($get))
+            || collect($this->whatItCanLookAt($component))->whereNull('why_not')->isNotEmpty();
+        $isLocked = fn (Get $get): bool => $whyAlways($get) !== null && blank($stored($get));
+
+        return [
+            Select::make($choice)
+                ->label($label)
+                ->options(fn (Get $get): array => array_filter([
+                    ConditionBoxes::Always => 'Always',
+                    ConditionBoxes::All => $isLocked($get) ? null : 'Only if all of these are true',
+                    ConditionBoxes::Any => $isLocked($get) ? null : 'Only if any of these is true',
+                    ConditionBoxes::AsItIs => $get($choice) === ConditionBoxes::AsItIs ? 'As it is now' : null,
+                ]))
+                ->helperText($whyAlways)
+                ->default(ConditionBoxes::Always)
+                ->selectablePlaceholder(false)
+                ->live()
+                ->disabled($isLocked)
+                ->visible($isOffered)
+                ->columnSpanFull(),
+
+            Repeater::make($lines)
+                ->hiddenLabel()
+                ->addActionLabel('Add another')
+                ->defaultItems(1)
+                ->minItems(1)
+                ->deletable(fn (Repeater $component): bool => count($component->getRawState()) > 1)
+                ->reorderable(false)
+                ->table([
+                    TableColumn::make('What to look at')->width('40%')->verticallyAlignStart(),
+                    TableColumn::make('How it compares')->width('20%')->verticallyAlignStart(),
+                    TableColumn::make('With what')->verticallyAlignStart(),
+                ])
+                ->schema([
+                    Select::make('about')
+                        ->label('What to look at')
+                        ->options($this->whatItCanLookAtInWords(...))
+                        // Under the box: closed, a drop-down cuts a long line short and loses its heading.
+                        ->helperText(function (Select $component, ?string $state): ?string {
+                            $found = $this->whatItCanLookAt($component)[$state] ?? null;
+
+                            return match (true) {
+                                $found === null => null,
+                                $found['why_not'] !== null => ucfirst($found['why_not']).'.',
+                                str_starts_with($state, 'subject.') => 'As it stood when the exit started.',
+                                str_starts_with($state, 'payload.') && ! str_contains($component->getStatePath(), '.questions.') => "Asked on \"{$found['in']}\".",
+                                default => null,
+                            };
+                        })
+                        ->required()
+                        ->validationMessages(['required' => 'Choose what to look at.', 'in' => 'Choose what to look at.'])
+                        ->live()
+                        // The boxes beside it were about something else.
+                        ->afterStateUpdated(function (Select $component, Set $set, ?string $state): void {
+                            foreach (['how' => array_key_first($this->howItCanCompare($component, $state)), ...Arr::except(ConditionBoxes::BlankLine, ['about', 'how'])] as $box => $blank) {
+                                $set($box, $blank);
+                            }
+                        }),
+
+                    Select::make('how')
+                        ->label('How it compares')
+                        ->options(fn (Select $component, Get $get): array => $this->howItCanCompare($component, $get('about')))
+                        ->selectablePlaceholder(false)
+                        ->required()
+                        ->validationMessages(['required' => 'Choose how it compares.', 'in' => 'Choose how it compares.'])
+                        ->live(),
+
+                    Group::make([
+                        Select::make('against')
+                            ->label('An amount or a setting')
+                            ->options(fn (Component $component, Get $get): array => [
+                                ConditionBoxes::Typed => 'This amount',
+                                ...ConditionBoxes::settings($this->kindLookedAt($component, $get)),
+                            ])
+                            ->default(ConditionBoxes::Typed)
+                            ->selectablePlaceholder(false)
+                            ->required()
+                            ->live()
+                            ->visible(fn (Component $component, Get $get): bool => $this->theOtherSide($component, $get) === 'number' && $this->canBeASetting($component, $get)),
+
+                        TextInput::make('number')
+                            ->label('Number')
+                            ->numeric()
+                            ->required()
+                            ->validationMessages(['required' => 'Write a number.'])
+                            ->visible(fn (Component $component, Get $get): bool => $this->theOtherSide($component, $get) === 'number'
+                                && ($get('against') === ConditionBoxes::Typed || ! $this->canBeASetting($component, $get))),
+
+                        $this->pick('one'),
+                        $this->pick('several')->multiple(),
+                    ]),
+                ])
+                ->visible(fn (Component $component, Get $get): bool => in_array($get($choice), [ConditionBoxes::All, ConditionBoxes::Any], true) && $isOffered($component, $get))
+                ->columnSpanFull(),
+        ];
+    }
+
+    /** The answer or answers a line compares with, picked from the list the question itself offers. */
+    private function pick(string $box): Select
+    {
+        return Select::make($box)
+            ->label($box === 'one' ? 'Answer' : 'Answers')
+            ->options(fn (Select $component, Get $get): array => $this->whatCanBePicked($component, $get))
+            ->helperText(fn (Component $component, Get $get): ?string => $this->kindLookedAt($component, $get) === FormField::OrgUnitPicker
+                ? 'Only the departments chosen here, not the ones under them.' : null)
+            ->searchable(fn (Component $component, Get $get): bool => $box === 'several' || $this->kindLookedAt($component, $get) === FormField::UserPicker)
+            ->required()
+            ->validationMessages(['required' => 'Choose an answer.', 'in' => 'Choose an answer.'])
+            ->visible(fn (Component $component, Get $get): bool => $this->theOtherSide($component, $get) === $box);
+    }
+
+    /**
+     * Everything the lines of this step or question may look at, by the name a line keeps it
+     * under. A step looks at answers given on the steps that run before it, and on an exit at the
+     * person and how they are leaving. A question looks at the ones above it on its own step.
+     *
+     * One asked too late or on two steps is here with the reason, because a line may name it
+     * already: moving a step down must not stop the draft from being saved. "Make live" refuses it.
+     *
+     * @return array<string, array{label: string, type: string|null, choices: array<string, string>, in: string, why_not: string|null}>
+     */
+    private function whatItCanLookAt(Component $box): array
+    {
+        [, , $ofStep, $isIn, $ofQuestion] = [...explode('.', $box->getStatePath()), null, null];
+        $ofQuestion = $isIn === 'questions' ? $ofQuestion : null;
+        $together = $this->whichRunTogether();
+        $rows = $ofQuestion === null ? $this->rows() : [$ofStep => $this->rows()[$ofStep]];
+        $found = [];
+        $isAbove = true;
+
+        foreach ($rows as $key => $step) {
+            foreach ($step['questions'] ?? [] as $at => $question) {
+                $isAbove = $isAbove && $at !== $ofQuestion;
+                $about = 'payload.'.($question['key'] ?? '');
+
+                if ($at === $ofQuestion || blank($question['type'] ?? null) || blank($question['key'] ?? null)) {
+                    continue;
+                }
+
+                $found[$about] = [
+                    'label' => ($question['label'] ?? null) ?: 'New question',
+                    'type' => $question['type'],
+                    'choices' => array_column($question['choices'] ?? [], 'label', 'value'),
+                    'in' => ($step['name'] ?? null) ?: 'New step',
+                    'why_not' => match (true) {
+                        isset($found[$about]) => 'asked on two steps',
+                        $ofQuestion !== null => $isAbove ? null : 'not above this question any more',
+                        default => $together[$key] < $together[$ofStep] ? null : 'not asked before this step any more',
+                    },
+                ];
+            }
+        }
+
+        if ($ofQuestion === null && $this->process()->subject_kind === 'employee') {
+            foreach (ConditionBoxes::facts() as $about => $label) {
+                $found[$about] = ['label' => $label, 'type' => null, 'choices' => [], 'in' => 'The person leaving', 'why_not' => null];
+            }
+        }
+
+        return $found;
+    }
+
+    /** @return array<string, string|array<string, string>> under the step that asks each, or in one list for a question */
+    private function whatItCanLookAtInWords(Select $component): array
+    {
+        $now = $component->getRawState();
+        $words = [];
+
+        foreach ($this->whatItCanLookAt($component) as $about => $found) {
+            if ($found['why_not'] === null || $about === $now) {
+                $words[$found['in']][$about] = $found['label'];
+            }
+        }
+
+        return str_contains($component->getStatePath(), '.questions.') ? array_merge(...array_values($words)) : $words;
+    }
+
+    /** @return array<string, string> */
+    private function howItCanCompare(Component $box, ?string $about): array
+    {
+        return ConditionBoxes::ways($about, ConditionBoxes::kindOf($about, $this->typesLookedAt($box)));
+    }
+
+    private function kindLookedAt(Component $box, Get $get): ?string
+    {
+        return ConditionBoxes::kindOf($get('about'), $this->typesLookedAt($box));
+    }
+
+    /** @return array<string, string> the kind of each question a line can look at, by its key */
+    private function typesLookedAt(Component $box): array
+    {
+        return collect($this->whatItCanLookAt($box))
+            ->mapWithKeys(fn (array $found, string $about): array => [str($about)->after('payload.')->toString() => $found['type']])
+            ->filter()
+            ->all();
+    }
+
+    private function theOtherSide(Component $box, Get $get): ?string
+    {
+        return ConditionBoxes::box($this->kindLookedAt($box, $get), $get('how'));
+    }
+
+    /** Only a step can wait on a setting: a question compares with nothing outside its own step. */
+    private function canBeASetting(Component $box, Get $get): bool
+    {
+        return ! str_contains($box->getStatePath(), '.questions.') && ConditionBoxes::settings($this->kindLookedAt($box, $get)) !== [];
+    }
+
+    /**
+     * The answers a line can compare with. One already picked that is on the list no more, such as
+     * a designation retired since, is kept on it by name.
+     *
+     * @return array<int|string, string>
+     */
+    private function whatCanBePicked(Select $component, Get $get): array
+    {
+        $kind = $this->kindLookedAt($component, $get);
+
+        if ($kind === ConditionBoxes::WayOfLeaving) {
+            return ProcessCase::WaysEmploymentEnds;
+        }
+
+        if ($kind === FormField::Select) {
+            return $this->whatItCanLookAt($component)[$get('about')]['choices'] ?? [];
+        }
+
+        $question = new FormField(['type' => (string) $kind]);
+        $picks = $this->picks[$kind] ??= (new StepForm)->optionsFor($question);
+
+        foreach (Arr::wrap($component->getRawState()) as $picked) {
+            if (! isset($picks[$picked]) && ($name = (new StepForm)->nameOfThePicked($question, $picked)) !== null) {
+                $picks[$picked] = "{$name} (not in use any more)";
+            }
+        }
+
+        return $picks;
     }
 
     /** A limit on the answer, offered on the kinds of question that can have it. */
@@ -816,6 +1091,23 @@ class EditProcess extends EditRecord
         $this->leftTogether = $this->whichRunTogether();
     }
 
+    /**
+     * Where every row of a list changed at once, Livewire sends the list as one change and no box in
+     * it hears of its own. So each box that changed is told, or it would not clear those beside it.
+     */
+    public function updatedInteractsWithSchemas(string $statePath): void
+    {
+        parent::updatedInteractsWithSchemas($statePath);
+
+        $was = Arr::dot(Arr::wrap($this->getOldSchemaState($statePath)));
+
+        foreach (is_array($now = data_get($this, $statePath)) ? Arr::dot($now) : [] as $box => $value) {
+            if ($value !== ($was[$box] ?? null)) {
+                parent::updatedInteractsWithSchemas("{$statePath}.{$box}");
+            }
+        }
+    }
+
     /** @return array<string, array<string, mixed>> what is in the boxes, by each step's key on the page */
     private function rows(): array
     {
@@ -835,11 +1127,15 @@ class EditProcess extends EditRecord
 
     /**
      * Asked before the boxes are checked as well as in the save. Once a colleague has saved, the
-     * steps this page opened are gone, and boxes nobody touched would be called wrong instead.
+     * steps this page opened are gone, and boxes nobody touched would be called wrong instead. So
+     * would the box that looks at a question a browser left out.
      */
     protected function beforeValidate(): void
     {
-        $this->orSayWhyNot(fn () => $this->steps()->refuseIfChangedSince($this->openedOn));
+        $this->orSayWhyNot(function (): void {
+            $this->steps()->refuseIfChangedSince($this->openedOn);
+            $this->steps()->refuseLosingWhatIsNeeded($this->rows());
+        });
     }
 
     /** @param  array<string, mixed>  $data */

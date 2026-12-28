@@ -368,7 +368,7 @@ class ViewCase extends ViewRecord
             ->color('gray')
             ->visible(fn (): bool => $this->mayBeChangedHere())
             ->modalHeading(fn (): string => 'Change '.$this->leaver()?->name.'\'s last working day')
-            ->modalDescription('Both legal deadlines are worked out again from what you choose here. If the date changes, everybody working on the exit and the person leaving are emailed the new date.')
+            ->modalDescription('Both legal deadlines are worked out again from what you choose here. If the date changes, everybody working on the exit and the person leaving are emailed the new date. If how their employment ends changes, steps that only open for some ways of leaving can open or be skipped.')
             ->modalSubmitActionLabel('Save the change')
             ->fillForm(fn (): array => [
                 'last_working_day' => $this->theCase()->statutory_from?->toDateString(),
@@ -452,7 +452,8 @@ class ViewCase extends ViewRecord
                 Notification::make()
                     ->success()
                     ->title('Last working day changed')
-                    ->body('Settlement is now due by '.$case->statutory_due_at->format('j F Y').'.')
+                    ->body('Settlement is now due by '.$case->statutory_due_at->format('j F Y').'.'
+                        .($case->state === ProcessCase::Closed ? ' Nothing is left to do on the exit, so it has finished.' : ''))
                     ->send();
             });
     }

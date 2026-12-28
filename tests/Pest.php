@@ -23,8 +23,10 @@ use App\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
 use Database\Seeders\MeridianSeeder;
 use Database\Seeders\VertexSeeder;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
@@ -582,4 +584,43 @@ function theBoxOf(Testable $page, ?string $step): string
     expect($key)->not->toBeFalse("There is no step called \"{$step}\" on the page.");
 
     return "data.steps.{$key}";
+}
+
+/** The path to a question's boxes: `data.steps.<its step>.questions.<its key>`. One just added has no words. */
+function theQuestion(Testable $page, string $step, ?string $words): string
+{
+    $path = theBoxOf($page, $step).'.questions';
+    $key = collect($page->get($path))->search(fn (array $row): bool => $row['label'] === $words);
+
+    expect($key)->not->toBeFalse("\"{$step}\" has no question \"{$words}\" on the page.");
+
+    return "{$path}.{$key}";
+}
+
+/** One of the buttons on the row at this path: `delete`, `moveUp` or `moveDown`. */
+function onTheRowAt(string $path, string $button): TestAction
+{
+    return TestAction::make($button)
+        ->schemaComponent(str($path)->after('data.')->beforeLast('.')->toString())
+        ->arguments(['item' => str($path)->afterLast('.')->toString()]);
+}
+
+/** Press "Add a question" on a step and fill it in. */
+function addAQuestion(Testable $page, string $step, string $words, string $type, array $boxes = []): string
+{
+    $page->callAction(TestAction::make('add')->schemaComponent(str(theBoxOf($page, $step))->after('data.').'.questions'));
+    $path = theQuestion($page, $step, null);
+    $page->set("{$path}.type", $type);
+
+    foreach (['label' => $words, ...$boxes] as $box => $value) {
+        $page->set("{$path}.{$box}", $value);
+    }
+
+    return $path;
+}
+
+/** @return Collection<string, FormField> what a step asks as it is stored, by its words */
+function questionsOf(ProcessTemplate $process, string $step): Collection
+{
+    return collect($process->steps()->where('name', $step)->sole()->form?->fields)->keyBy('label');
 }

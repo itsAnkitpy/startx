@@ -201,6 +201,8 @@
                      the card above. --}}
                 @continue ($onHold && $outcome === 'held')
                 @continue ($notYet !== null && $outcome === 'approved')
+                {{-- The step it goes back to was skipped on this case, so there is nowhere to send it. --}}
+                @continue ($outcome === 'sent_back' && $page->whereItCanGoBackTo($waiting)->isEmpty())
 
                 <x-filament::button
                     :color="$outcome === 'approved' ? 'success' : ($outcome === 'rejected' ? 'danger' : 'gray')"

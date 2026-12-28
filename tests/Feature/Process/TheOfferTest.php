@@ -515,6 +515,11 @@ it('refuses to publish an offer step that could never be answered, or a send-bac
         fn (ProcessTemplate $draft) => $draft->steps()->where('sequence', 6)->sole()->update(['on_complete' => []]),
         'no step before it issues one',
     ],
+    'issued only in some cases, and asked about in all' => [
+        fn (ProcessTemplate $draft) => $draft->steps()->where('sequence', 6)->sole()
+            ->update(['open_conditions' => [[['source' => 'payload', 'field' => 'last_name', 'operator' => 'is_set']]]]),
+        'opens only in some cases',
+    ],
     'offering to turn it down' => [
         fn (ProcessTemplate $draft) => $draft->steps()->where('sequence', 7)->sole()
             ->update(['allowed_outcomes' => ['approved', 'sent_back', 'rejected']]),
@@ -545,4 +550,20 @@ it('refuses to publish an offer step that could never be answered, or a send-bac
             ->update(['on_complete' => [['answer' => IssuedDocument::OfferLetter], ['send_back_to' => 5]]]),
         'a decline always goes back to the step that issued the document',
     ],
+]);
+
+it('publishes an offer issued only in some cases, where it can still always be answered', function (Closure $change) {
+    TenantContext::run($this->meridian, function () use ($change) {
+        $draft = (new Onboarding)->process()->draftNextVersion();
+        $onlyIf = ['open_conditions' => [[['source' => 'payload', 'field' => 'last_name', 'operator' => 'is_set']]]];
+        $draft->steps()->where('sequence', 6)->sole()->update($onlyIf);
+        $change($draft, $onlyIf);
+        $draft->fresh()->publish();
+
+        expect($draft->fresh()->status)->toBe(ProcessTemplate::Published);
+    });
+})->with([
+    'its answer asked for in the same ones' => [fn (ProcessTemplate $draft, array $onlyIf) => $draft->steps()->where('sequence', 7)->sole()->update($onlyIf)],
+    'another step issuing it too' => [fn (ProcessTemplate $draft) => $draft->steps()->where('sequence', 5)->sole()
+        ->update(['on_complete' => [['send_back_to' => 3], ['issue' => IssuedDocument::OfferLetter]]])],
 ]);
