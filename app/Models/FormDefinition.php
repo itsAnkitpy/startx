@@ -63,6 +63,26 @@ class FormDefinition extends Model
     }
 
     /**
+     * Write the next version of these questions as a draft, in the order given, beside the
+     * ones a live process still asks.
+     *
+     * @param  list<array<string, mixed>>  $questions
+     */
+    public static function nextVersion(string $key, string $name, array $questions): self
+    {
+        $form = new self(['key' => $key, 'name' => $name]);
+        $form->version = 1 + (int) self::query()->where('key', $key)->max('version');
+        $form->status = self::Draft;
+        $form->save();
+
+        foreach ($questions as $position => $question) {
+            FormField::create([...$question, 'form_definition_id' => $form->getKey(), 'sort_order' => $position + 1]);
+        }
+
+        return $form;
+    }
+
+    /**
      * Make this version live and retire the one it replaces.
      *
      * The freeze is not applied here — the database refuses a change to a live form's

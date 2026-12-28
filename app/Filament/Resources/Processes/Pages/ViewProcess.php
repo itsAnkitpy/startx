@@ -39,7 +39,7 @@ class ViewProcess extends ViewRecord
      */
     private ?array $problems = null;
 
-    /** What the draft held as this page opened, so that nobody makes live what they have not read. */
+    /** What the draft held as this page opened, so that nobody makes live, or throws away, what they have not read. */
     #[Locked]
     public string $openedOn = '';
 
@@ -120,7 +120,11 @@ class ViewProcess extends ViewRecord
             ->modalSubmitActionLabel('Discard it')
             ->action(fn (Action $action) => $this->orSayWhyNot($action, function (): void {
                 $live = $this->process()->liveVersion();
-                $this->process()->discard();
+
+                DB::transaction(function (): void {
+                    (new DraftSteps($this->process()))->refuseIfChangedSince($this->openedOn);
+                    $this->process()->discard();
+                });
 
                 Notification::make()->success()->title('Draft discarded.')->send();
                 $this->redirect(ProcessResource::getUrl('view', ['record' => $live]));

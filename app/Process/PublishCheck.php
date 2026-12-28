@@ -125,13 +125,20 @@ final readonly class PublishCheck
             return [];
         }
 
+        $problems = [];
         $first = $steps->first();
+        $asksThem = $steps->first(fn (ProcessStep $step): bool => array_diff_key($locked, ($step->form?->fields ?? collect())->keyBy('key')->all()) === []);
+
+        // Told to ask them on the step now at the top, somebody would write questions nothing reads.
+        if ($asksThem !== null && $asksThem->isNot($first)) {
+            $problems[] = $this->at($asksThem).' has to be the first step, because StartX uses its answers later. Move it back to the top.';
+            $first = $asksThem;
+        }
+
         $alwaysAsked = ($first->form?->fields ?? collect())
             ->filter(fn (FormField $field): bool => $field->required && ($field->visible_if ?? []) === [])
             ->pluck('key')
             ->all();
-
-        $problems = [];
 
         // Skipped on some cases, the first step asks nothing on them.
         if (array_filter((array) $first->open_conditions) !== []) {
@@ -606,7 +613,7 @@ final readonly class PublishCheck
                 }
 
                 foreach ($set as $condition) {
-                    array_push($problems, ...$this->problemsWithWhatHidesIt($at, $condition, $above));
+                    array_push($problems, ...$this->problemsWithWhatHidesIt($at, $condition, $above, $form));
                 }
             }
 
@@ -620,7 +627,7 @@ final readonly class PublishCheck
      * @param  array<string, FormField>  $above  the questions asked before this one, by key
      * @return list<string>
      */
-    private function problemsWithWhatHidesIt(string $at, mixed $condition, array $above): array
+    private function problemsWithWhatHidesIt(string $at, mixed $condition, array $above, FormDefinition $form): array
     {
         if (! is_array($condition)) {
             return ["{$at} is asked only in certain cases, and one of them is not written as a condition."];
@@ -631,7 +638,10 @@ final readonly class PublishCheck
         $operator = $condition['operator'] ?? null;
 
         if (! is_string($named) || ! array_key_exists($named, $above)) {
-            $problems[] = "{$at} depends on the answer to \"".$this->readable($named).'", which is not one '
+            // One moved below the question it decides is still named by its words, never by its key.
+            $words = $form->fields->firstWhere('key', $named)->label ?? $this->readable($named);
+
+            $problems[] = "{$at} depends on the answer to \"{$words}\", which is not one "
                 .'of the questions asked before it on this step. A question can only depend on an answer '
                 .'already given, so this one would never be asked at all. '
                 .($above === []

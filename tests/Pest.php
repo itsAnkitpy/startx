@@ -1,6 +1,7 @@
 <?php
 
 use App\Filament\Pages\AnswerThroughALink;
+use App\Filament\Resources\Processes\Pages\EditProcess;
 use App\Models\EmploymentRecord;
 use App\Models\FormField;
 use App\Models\IssuedDocument;
@@ -28,6 +29,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -564,4 +566,20 @@ function nilgiriIsStaffed(): User
     app(Settings::class)->set(AssigneeResolver::StandInSetting, $anjali->getKey());
 
     return $anjali;
+}
+
+/** The page that edits a draft's steps and questions (module 12). */
+function editingTheDraft(ProcessTemplate $draft): Testable
+{
+    return Livewire::test(EditProcess::class, ['record' => $draft->getKey()])->assertOk();
+}
+
+/** Where a step sits in the boxes, as the path to it: `data.steps.<its key>`. One just added has no name. */
+function theBoxOf(Testable $page, ?string $step): string
+{
+    $key = collect($page->get('data.steps'))->search(fn (array $row): bool => $row['name'] === $step);
+
+    expect($key)->not->toBeFalse("There is no step called \"{$step}\" on the page.");
+
+    return "data.steps.{$key}";
 }

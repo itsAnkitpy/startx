@@ -227,6 +227,7 @@ final class CandidateSheet
         $columns = $this->columns($first);
         $dates = $columns->where('type', FormField::Date)->pluck('key');
         $yesOrNo = $columns->where('type', FormField::Boolean)->pluck('key');
+        $choices = $columns->where('type', FormField::Select);
         $ready = $problems = $seen = $seenPhones = [];
 
         foreach ($lines as $row => $line) {
@@ -255,6 +256,15 @@ final class CandidateSheet
                         'no', 'false', '0' => false,
                         default => $line[$key],
                     };
+                }
+            }
+
+            // A choice by its words, because what it is stored as is shown to nobody.
+            foreach ($choices as $question) {
+                if (isset($line[$question->key])) {
+                    $said = mb_strtolower($line[$question->key]);
+                    $chosen = collect((array) $question->options)->first(fn (array $option): bool => mb_strtolower(trim((string) ($option['label'] ?? ''))) === $said);
+                    $line[$question->key] = $chosen['value'] ?? $line[$question->key];
                 }
             }
 

@@ -43,6 +43,12 @@ final class NewEmployee
     /** The candidate's own answer, by the name the person's record keeps it under (P15). */
     public const DateOfBirth = 'date_of_birth';
 
+    /** The hiring request's answer, one of the values the person's job record knows. */
+    public const EmploymentType = 'employment_type';
+
+    /** What the candidate may leave out, copied onto their record beside their tax and bank numbers. */
+    public const CopiedIfAsked = ['middle_name', 'last_name', self::DateOfBirth, ProcessCase::PersonalEmail];
+
     /** The company's code pattern: what every code starts with, and how many digits follow. */
     public const CodePrefix = 'employee_code_prefix';
 
@@ -187,7 +193,7 @@ final class NewEmployee
             'org_unit_id' => $id('department'),
             'designation_id' => $id('designation'),
             'office_id' => $id(ProcessCase::CandidateOffice),
-            'employment_type' => $text('employment_type') ?? 'permanent',
+            'employment_type' => $text(self::EmploymentType) ?? 'permanent',
             'employment_status' => 'probation',
             'reports_to_id' => $id('reports_to'),
             'joining_date' => $text('joining_date'),

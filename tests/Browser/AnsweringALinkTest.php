@@ -1,6 +1,8 @@
 <?php
 
 use App\Models\CaseStep;
+use App\Models\FormDefinition;
+use App\Models\FormField;
 use App\Models\ProcessCase;
 use App\Models\Tenant;
 use App\Process\CaseEngine;
@@ -66,4 +68,33 @@ it('sends Rakesh to the page that says his link is finished when it stops workin
         // The page itself, and not a box over the form.
         ->assertDontSee('Leaver confirms the handover')
         ->assertPathIs('/step/'.$this->token);
+});
+
+it('keeps each tick to its own choice where a question takes several, and records them', function () {
+    [$exit, $token] = TenantContext::run($this->meridian, function (): array {
+        $this->rakeshs->template->draftNextVersion();
+        $draft = $this->rakeshs->template->unfinishedDraft();
+        $step = $draft->steps()->where('sequence', 4)->sole();
+        $form = FormDefinition::nextVersion('what_they_hold', 'What they hold', [[
+            'key' => 'q_held', 'label' => 'What do you still have', 'type' => FormField::Multiselect, 'required' => true,
+            'options' => [['value' => 'a7f2', 'label' => 'A laptop'], ['value' => 'b1c8', 'label' => 'Office keys'], ['value' => 'c9d3', 'label' => 'ID card']],
+        ]]);
+        $step->update(['form_definition_id' => $form->getKey()]);
+        // Rakesh's exit is put on it, as one raised after it went live would be.
+        $this->rakeshs->forceFill(['template_id' => $draft->getKey()])->save();
+
+        return [$this->rakeshs, basename((new StepLink)->issue($this->rakeshs->fresh(), 4))];
+    });
+
+    visit('/step/'.$token)
+        ->press('Approved')
+        ->assertSee('field is required')
+        ->click('A laptop')->wait(0.5)
+        ->click('ID card')->wait(0.5)
+        ->press('Approved')
+        ->assertSee('Thank you — your answer is recorded')
+        ->assertNoSmoke();
+
+    TenantContext::run($this->meridian, fn () => expect(CaseStep::query()->where('case_id', $exit->getKey())
+        ->where('sequence', 4)->whereNull('superseded_at')->sole()->payload)->toBe(['q_held' => ['a7f2', 'c9d3']]));
 });

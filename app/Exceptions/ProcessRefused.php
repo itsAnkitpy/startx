@@ -240,10 +240,14 @@ class ProcessRefused extends RuntimeException
         return new self("\"{$name}\" has never been made live, so this draft is the only one there is. Reset it instead.");
     }
 
-    /** @param  list<string>  $why  one sentence each */
-    public static function thatStepStays(string $step, array $why): self
+    /**
+     * A step, a question or a choice that something still needs.
+     *
+     * @param  list<string>  $why  one sentence each
+     */
+    public static function thatStays(string $named, array $why): self
     {
-        return new self("\"{$step}\" cannot be deleted. ".implode(' ', $why));
+        return new self("\"{$named}\" cannot be deleted. ".implode(' ', $why));
     }
 
     /*

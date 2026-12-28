@@ -884,9 +884,9 @@ it('refuses a question hidden by an answer given after it, or by its own', funct
         ]);
 
         expect(fn () => $exit->publish())
-            ->toThrow(ProcessRefused::class, 'question "Amount to recover" depends on the answer to "imprest_returned"')
+            ->toThrow(ProcessRefused::class, 'question "Amount to recover" depends on the answer to "Imprest card returned"')
             ->toThrow(ProcessRefused::class, 'It is the first question on the step, so there is no earlier answer')
-            ->toThrow(ProcessRefused::class, 'question "Imprest card returned" depends on the answer to "imprest_returned"');
+            ->toThrow(ProcessRefused::class, 'question "Imprest card returned" depends on the answer to "Imprest card returned"');
     });
 });
 

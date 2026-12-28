@@ -104,6 +104,23 @@ it('starts one from an approved request, and sends the candidate their link at t
         ->assertSee('Asha Verma'));
 });
 
+it('shows both answers where the onboarding and its hiring request ask something in the same words', function () {
+    TenantContext::run($this->meridian, function () {
+        $draft = (new Onboarding)->process()->draftToEdit();
+        $first = $draft->steps()->first();
+        $asked = $first->form->fields->map(fn (FormField $field): array => $field->only($field->getFillable()))
+            ->map(fn (array $field): array => $field['key'] === 'last_name' ? [...$field, 'label' => 'Designation'] : $field);
+        $first->update(['form_definition_id' => FormDefinition::nextVersion('onboarding_start_reworded', 'Starting an onboarding', $asked->all())->getKey()]);
+        $draft->fresh()->publish();
+
+        $onboarding = (new Onboarding)->start(theApprovedRequest(), whoMayHire('anjali'), aCandidate());
+        $facts = (new SubjectPanel)->of($onboarding->fresh())['facts'];
+
+        expect($facts['Designation'])->toBe('Verma')
+            ->and($facts['Designation, on the hiring request'])->toBe((new SubjectPanel)->of(theApprovedRequest())['facts']['Designation']);
+    });
+});
+
 it('refuses a start past the request positions, and counts no cancelled one', function () {
     TenantContext::run($this->meridian, function () {
         $onboarding = new Onboarding;

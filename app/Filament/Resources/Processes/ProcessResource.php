@@ -25,7 +25,7 @@ use UnitEnum;
 
 /**
  * The company's processes: a list, one process read in plain words and made live (module 12
- * step 1), and the steps of a draft edited (step 2).
+ * step 1), and the steps and questions of a draft edited (steps 2 and 3).
  *
  * Replaced versions are left out until the history that explains them is built (step 8).
  * Whether somebody may open it is {@see ProcessTemplatePolicy}.

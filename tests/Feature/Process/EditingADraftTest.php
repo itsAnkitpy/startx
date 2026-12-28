@@ -44,21 +44,6 @@ beforeEach(function () {
     $this->actingAs($this->anjali);
 });
 
-function editingTheDraft(ProcessTemplate $draft): Testable
-{
-    return Livewire::test(EditProcess::class, ['record' => $draft->getKey()])->assertOk();
-}
-
-/** Where a step sits in the boxes, as the path to it: `data.steps.<its key>`. One just added has no name. */
-function theBoxOf(Testable $page, ?string $step): string
-{
-    $key = collect($page->get('data.steps'))->search(fn (array $row): bool => $row['name'] === $step);
-
-    expect($key)->not->toBeFalse("There is no step called \"{$step}\" on the page.");
-
-    return "data.steps.{$key}";
-}
-
 /** One of the buttons on a step's own row: `delete`, `moveUp` or `moveDown`. */
 function onTheRowOf(Testable $page, string $step, string $button): TestAction
 {
@@ -646,6 +631,26 @@ it('discards a draft and nothing the live version uses', function () {
         }
 
         Livewire::test(ViewProcess::class, ['record' => $live->getKey()])->assertActionHidden('discard');
+    });
+});
+
+it('never discards what a colleague saved after the page was opened', function () {
+    TenantContext::run($this->company, function () {
+        starter('exit')->publish($this->anjali);
+        $draft = starter('exit')->draftToEdit();
+        $anjalis = Livewire::test(ViewProcess::class, ['record' => $draft->getKey()])->mountAction('discard');
+
+        $this->actingAs(atNilgiri('Farhan', [Role::AdministratorKey]));
+        $farhans = editingTheDraft($draft);
+        $farhans->set(theBoxOf($farhans, 'IT clearance').'.name', 'Systems clearance')->call('save')->assertHasNoFormErrors();
+
+        $this->actingAs($this->anjali);
+        $anjalis->callMountedAction()->assertNotified('Nothing was changed')->assertNoRedirect();
+        expect(array_keys(whoRunsWhen($draft->fresh())))->toContain('Systems clearance');
+
+        // Opened again, with Farhan's change on the page, it is hers to discard.
+        Livewire::test(ViewProcess::class, ['record' => $draft->getKey()])->callAction('discard')->assertNotified('Draft discarded.');
+        expect($draft->fresh())->toBeNull();
     });
 });
 

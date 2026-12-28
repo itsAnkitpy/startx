@@ -310,6 +310,34 @@ it('reads Yes or No, leaves out what a cell cannot answer, and counts only the l
     });
 });
 
+it('reads a choice by its words, whatever it is stored as', function () {
+    TenantContext::run($this->meridian, function () {
+        $form = FormDefinition::factory()->named('onboarding_start_shift', 'Starting an onboarding')->create();
+        FormField::factory()->on($form)->at(1)->required()->asking('first_name', 'First name')->create();
+        FormField::factory()->on($form)->at(2)->required()->asking('personal_phone', 'Phone')->create();
+        // As the process's own page writes one: the words are the company's, the rest is made up.
+        FormField::factory()->on($form)->at(3)->required()->asking('q_k3x9', 'Shift', FormField::Select)
+            ->choosing(['a7f2' => 'Day', 'b1c8' => 'Night, with a cab'])->create();
+        $form->publish();
+
+        $draft = (new Onboarding)->process()->draftNextVersion();
+        $draft->steps()->where('sequence', 1)->update(['form_definition_id' => $form->getKey()]);
+        liveSinceBeforeTheLockedList($draft);
+
+        uploadedBy(whoMayHire('anjali'), theRequestFor(3), implode("\r\n", [
+            'First name,Phone,Shift',
+            'Asha,+91 98100 00001,day',
+            'Bina,+91 98100 00002,"Night, with a cab"',
+            'Chitra,+91 98100 00003,Evening',
+        ]))
+            ->assertNotified('2 onboardings started.')
+            ->assertSet('problems', [4 => ['The selected Shift is invalid.']]);
+
+        expect(ProcessCase::query()->whereNotNull('hiring_request_id')->orderBy('id')->get()->map(fn (ProcessCase $case): mixed => $case->answersSoFar()['q_k3x9'])->all())
+            ->toBe(['a7f2', 'b1c8']);
+    });
+});
+
 it('starts nothing for somebody who may not start one, nor with another company office or person', function () {
     $this->seed(VertexSeeder::class);
 

@@ -2,3 +2,12 @@
 
 @source '../../../../app/Filament/**/*';
 @source '../../../../resources/views/filament/**/*';
+
+/*
+ * Filament hides the "open" arrow of every row inside an open row, its own as well as those of
+ * the rows nested in it, so a closed question inside an open step had no arrow (module 12 step 3).
+ */
+.fi-fo-repeater-item.fi-collapsed > .fi-fo-repeater-item-header .fi-fo-repeater-item-header-expand-action {
+    opacity: 1;
+    pointer-events: auto;
+}

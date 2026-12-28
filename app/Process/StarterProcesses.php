@@ -78,7 +78,7 @@ class StarterProcesses
         self::step($exit, 1, 1, 'Manager clearance', [
             ...$clearance,
             'assignee_rule' => ['kind' => 'reporting_manager'],
-        ], self::form('manager_clearance', 'Manager clearance', [
+        ], FormDefinition::nextVersion('manager_clearance', 'Manager clearance', [
             self::yesOrNo('handover_completed', 'Handover completed'),
             self::yesOrNo('manager_items_returned', 'Everything they held for the team returned'),
             ...self::recovery('manager'),
@@ -88,7 +88,7 @@ class StarterProcesses
         self::step($exit, 2, 1, 'Admin clearance', [
             ...$clearance,
             'assignee_rule' => self::anywhere('admin'),
-        ], self::form('admin_clearance', 'Admin clearance', [
+        ], FormDefinition::nextVersion('admin_clearance', 'Admin clearance', [
             self::yesOrNo('id_card_returned', 'ID card and keys returned'),
             self::remarks('id_card_reason', 'What did not come back, and why', self::when('id_card_returned', '=', false)),
             ...self::recovery('admin'),
@@ -98,7 +98,7 @@ class StarterProcesses
         self::step($exit, 3, 1, 'IT clearance', [
             ...$clearance,
             'assignee_rule' => self::anywhere('it'),
-        ], self::form('it_clearance', 'IT clearance', [
+        ], FormDefinition::nextVersion('it_clearance', 'IT clearance', [
             self::yesOrNo('it_equipment_returned', 'Laptop and other IT equipment returned'),
             self::remarks('it_equipment_reason', 'What did not come back, and why', self::when('it_equipment_returned', '=', false)),
             self::yesOrNo('accounts_switched_off', 'Email and other accounts switched off'),
@@ -110,7 +110,7 @@ class StarterProcesses
         self::step($exit, 4, 1, 'Finance clearance', [
             ...$clearance,
             'assignee_rule' => self::anywhere('finance_approver'),
-        ], self::form('finance_clearance', 'Finance clearance', [
+        ], FormDefinition::nextVersion('finance_clearance', 'Finance clearance', [
             self::yesOrNo('advances_settled', 'Advances and expenses settled'),
             ...self::recovery('finance'),
             ...self::payable('finance'),
@@ -120,7 +120,7 @@ class StarterProcesses
         self::step($exit, 5, 1, 'HR clearance', [
             ...$clearance,
             'assignee_rule' => ['kind' => 'role_in_scope', 'role' => 'hr_head'],
-        ], self::form('hr_clearance', 'HR clearance', [
+        ], FormDefinition::nextVersion('hr_clearance', 'HR clearance', [
             self::question('notice_shortfall_days', 'Notice period short by (days)', FormField::Number, ['validation' => ['min' => 0, 'max' => 180]]),
             self::money('notice_recovery_amount', 'Notice period shortfall to recover', SettlementLine::Recovery),
             self::money('encashment_payable_amount', 'Leave encashment payable to them', SettlementLine::Payable),
@@ -133,7 +133,7 @@ class StarterProcesses
             ...self::byLink(),
             'allowed_outcomes' => ['approved'],
             'sla_hours' => 72,
-        ], self::form('handover_confirmation', 'Handover confirmation', [
+        ], FormDefinition::nextVersion('handover_confirmation', 'Handover confirmation', [
             self::remarks('handover_note', 'Anything you want on the record'),
             self::question('still_holds_something', 'Do you still have anything that belongs to the company?', FormField::Boolean),
             self::question('what_is_held', 'What is it, and when will you return it?', FormField::Textarea, ['required' => true, ...self::when('still_holds_something', '=', true)]),
@@ -174,7 +174,7 @@ class StarterProcesses
         self::step($onboarding, 1, 1, 'Start the onboarding', [
             'assignee_rule' => ['kind' => 'initiator'],
             'allowed_outcomes' => ['approved'],
-        ], self::form('onboarding_start', 'Starting an onboarding', [
+        ], FormDefinition::nextVersion('onboarding_start', 'Starting an onboarding', [
             self::question('first_name', 'First name', FormField::Text, ['required' => true, 'validation' => ['max_length' => 255]]),
             self::question('last_name', 'Last name', FormField::Text, ['validation' => ['max_length' => 255]]),
             ...$contact,
@@ -187,7 +187,7 @@ class StarterProcesses
             ...self::byLink(),
             'allowed_outcomes' => ['approved'],
             'sla_hours' => 72,
-        ], self::form('candidate_details', 'Your details', [
+        ], FormDefinition::nextVersion('candidate_details', 'Your details', [
             ...$contact,
             self::question(NewEmployee::DateOfBirth, 'Date of birth', FormField::Date, ['required' => true]),
             self::question('pan', 'PAN, if you have one'),
@@ -212,7 +212,7 @@ class StarterProcesses
             ...$byHr,
             'allowed_outcomes' => ['approved', 'rejected', 'sent_back'],
             'on_complete' => [['send_back_to' => 3]],
-        ], self::form('hr_check', 'HR check before the offer', [
+        ], FormDefinition::nextVersion('hr_check', 'HR check before the offer', [
             self::question('background_report', 'Reference or background report, if you have one', FormField::File),
             self::remarks('hr_check_remarks', 'Anything HR wants on the record'),
         ]));
@@ -221,7 +221,7 @@ class StarterProcesses
             ...$byHr,
             'allowed_outcomes' => ['approved', 'rejected'],
             'on_complete' => [['issue' => IssuedDocument::OfferLetter]],
-        ], self::form('offer_terms', 'The offer', [
+        ], FormDefinition::nextVersion('offer_terms', 'The offer', [
             // Named as the hiring request and the first step name them, so the latest one stands.
             self::question('annual_ctc', 'Annual pay offered', FormField::Money, ['required' => true]),
             self::question('joining_date', 'Joining date', FormField::Date, ['required' => true]),
@@ -245,7 +245,7 @@ class StarterProcesses
                 'assignee_rule' => self::anywhere($role),
                 'allowed_outcomes' => ['approved'],
                 'sla_hours' => 48,
-            ], self::form("{$role}_ready", "What {$name} has ready", [
+            ], FormDefinition::nextVersion("{$role}_ready", "What {$name} has ready", [
                 self::question("{$role}_equipment", 'Equipment for them', FormField::Equipment),
                 self::remarks("{$role}_ready_notes", 'What is ready for them'),
             ]));
@@ -255,7 +255,7 @@ class StarterProcesses
             ...$byHr,
             'allowed_outcomes' => ['approved'],
             'on_complete' => [['create' => 'person']],
-        ], self::form('new_employee', 'The new employee', [
+        ], FormDefinition::nextVersion('new_employee', 'The new employee', [
             // Left empty for somebody who never signs in.
             self::question(NewEmployee::WorkEmail, 'Work email', FormField::Text, ['validation' => ['max_length' => 255]]),
             self::question(NewEmployee::EmployeeCode, 'Employee code', FormField::Text, ['validation' => ['max_length' => 255]]),
@@ -273,7 +273,7 @@ class StarterProcesses
         self::step($hiring, 1, 1, 'Raise the request', [
             'assignee_rule' => self::anywhere('manager'),
             'allowed_outcomes' => ['approved'],
-        ], self::form('hiring_request', 'Hiring request', [
+        ], FormDefinition::nextVersion('hiring_request', 'Hiring request', [
             self::question('department', 'Which part of the company', FormField::OrgUnitPicker, ['required' => true]),
             self::question('designation', 'Designation', FormField::DesignationPicker, ['required' => true]),
             self::choice('replaces_a_leaver', 'Replacement or new headcount', [
@@ -305,26 +305,6 @@ class StarterProcesses
                 [['source' => 'payload', 'field' => 'in_the_budget', 'operator' => '=', 'value' => false]],
             ],
         ]);
-    }
-
-    /**
-     * The next version of these questions, because a reset writes them beside the ones a live
-     * process still asks.
-     *
-     * @param  list<array<string, mixed>>  $questions
-     */
-    private static function form(string $key, string $name, array $questions): FormDefinition
-    {
-        $form = new FormDefinition(['key' => $key, 'name' => $name]);
-        $form->version = 1 + (int) FormDefinition::query()->where('key', $key)->max('version');
-        $form->status = FormDefinition::Draft;
-        $form->save();
-
-        foreach ($questions as $position => $question) {
-            FormField::create([...$question, 'form_definition_id' => $form->getKey(), 'sort_order' => $position + 1]);
-        }
-
-        return $form;
     }
 
     /** @param  array<string, mixed>  $rest */

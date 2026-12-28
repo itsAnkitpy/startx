@@ -90,6 +90,8 @@
             @break
 
         @case (\App\Models\FormField::Multiselect)
+            @php($this->startAsAList($path))
+
             <div style="display: grid; row-gap: 0.375rem;">
                 @foreach ($field->options ?? [] as $option)
                     <label style="display: flex; align-items: center; column-gap: 0.5rem;">

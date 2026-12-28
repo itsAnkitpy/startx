@@ -63,9 +63,14 @@ final class SubjectPanel
             // right; showing the first step's answers under it would hide it.
             // An onboarding adds what its hiring request asked for (module 10 step 3), so HR
             // typing the offer has the request's budget in front of them.
-            $asked = $case->subject === null
-                ? [...$this->whatWasAskedFor($case), ...($case->hiringRequest === null ? [] : $this->whatWasAskedFor($case->hiringRequest))]
-                : [];
+            $asked = $case->subject === null ? $this->whatWasAskedFor($case) : [];
+
+            if ($case->subject === null && $case->hiringRequest !== null) {
+                // The words are the company's own, so both may ask something in the same ones.
+                foreach ($this->whatWasAskedFor($case->hiringRequest) as $question => $answer) {
+                    $asked[isset($asked[$question]) ? "{$question}, on the hiring request" : $question] = $answer;
+                }
+            }
 
             if ($asked !== []) {
                 return [

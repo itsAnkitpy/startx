@@ -60,6 +60,14 @@ final class ProcessInWords
         ])->values()->all();
     }
 
+    /** What has to be answered for a question to be asked at all, or null when it always is. */
+    public function askedOnlyIf(FormField $field): ?string
+    {
+        $sets = array_filter((array) $field->visible_if);
+
+        return $sets === [] ? null : 'only if '.$this->either($sets);
+    }
+
     /** What this process is about, for the top of its page. */
     public function about(): string
     {
@@ -196,17 +204,50 @@ final class ProcessInWords
 
     private function asks(FormField $field): string
     {
+        $onlyIf = $this->askedOnlyIf($field);
+
         $notes = array_filter([
             $field->required ? 'must be answered' : null,
+            $this->choices($field),
+            $this->limits($field),
             match ($field->settles_as) {
                 SettlementLine::Recovery => 'taken from their settlement',
                 SettlementLine::Payable => 'added to their settlement',
                 default => null,
             },
-            array_filter((array) $field->visible_if) === [] ? null : 'asked only if '.$this->either((array) $field->visible_if),
+            $onlyIf === null ? null : "asked {$onlyIf}",
         ]);
 
         return $field->label.($notes === [] ? '' : ' ('.implode(', ', $notes).')');
+    }
+
+    /** What may be picked, or null for a question nobody picks from a list the company wrote. */
+    private function choices(FormField $field): ?string
+    {
+        if (! in_array($field->type, FormField::TypesWithChoices, true)) {
+            return null;
+        }
+
+        $choices = collect($field->choices())->map(fn (string $choice): string => "\"{$this->value($choice, null, $field)}\"");
+
+        return $choices->isEmpty()
+            ? 'no choices yet'
+            : ($field->type === FormField::Select ? 'one of ' : 'any of ').$choices->join(', ', ' or ');
+    }
+
+    /** The limits written on a question, and only those {@see StepForm} holds an answer to. */
+    private function limits(FormField $field): ?string
+    {
+        $limits = array_filter(Arr::only((array) $field->validation, DraftSteps::Limits[$field->type] ?? []), is_numeric(...));
+        $said = array_map(fn (mixed $limit): string => $this->value($limit, null, $field), $limits);
+
+        return match (true) {
+            (int) ($limits['max_length'] ?? 0) > 0 => 'at most '.$this->counted((int) $limits['max_length'], 'letter'),
+            isset($said['min'], $said['max']) => "from {$said['min']} to {$said['max']}",
+            isset($said['min']) => "at least {$said['min']}",
+            isset($said['max']) => "at most {$said['max']}",
+            default => null,
+        };
     }
 
     /** @return list<string> */
@@ -313,9 +354,10 @@ final class ProcessInWords
         };
     }
 
+    /** Whole rupees, and the paise only where there are any. */
     private function money(mixed $rupees): string
     {
-        return Number::currency((float) $rupees, 'INR', 'en_IN', 0);
+        return Number::currency((float) $rupees, 'INR', 'en_IN', fmod((float) $rupees, 1) === 0.0 ? 0 : 2);
     }
 
     /**
