@@ -913,7 +913,7 @@ final class CaseEngine
                 throw ProcessRefused::aClosedTicketCannotApprove($step->name);
             }
 
-            if ($attempt?->outcome === 'held') {
+            if ($available->isOnHold()) {
                 throw ProcessRefused::aClosedTicketDoesNotEndAHold($step->name);
             }
 
@@ -1666,8 +1666,12 @@ final class CaseEngine
      */
     private function newAttempt(AvailableStep $available, User $by, Collection $candidates): CaseStep
     {
+        // A hold nobody has is taken on as it stands, with what was filled in and attached to it.
+        $hold = $available->case->holdsPutDown()->where('sequence', $available->step->sequence)->first();
+
         try {
             return CaseStep::create([
+                ...($hold?->only(['outcome', 'acted_at', 'payload']) ?? []),
                 'case_id' => $available->case->getKey(),
                 'sequence' => $available->step->sequence,
                 'assignee_id' => $by->getKey(),

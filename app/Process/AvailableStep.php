@@ -77,4 +77,11 @@ final readonly class AvailableStep
         return $this->attempt?->assignee_id !== null
             && in_array($this->attempt->outcome, [null, 'held'], true);
     }
+
+    /** Whether it is on hold, by whoever has it or left by somebody whose work has been handed on. */
+    public function isOnHold(): bool
+    {
+        return $this->attempt?->outcome === 'held'
+            || $this->case->holdsPutDown->contains('sequence', $this->step->sequence);
+    }
 }

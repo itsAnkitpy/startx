@@ -392,14 +392,14 @@ class MyQueue extends Page implements HasTable
      */
     private function isIn(AvailableStep $step, string $state): bool
     {
-        $held = $step->attempt?->outcome === 'held';
+        $held = $step->isOnHold();
 
         return match ($state) {
             'late' => $step->escalationOwed,
             'due_soon' => ! $step->escalationOwed && $step->nudgesOwed > 0,
             'on_hold' => $held,
             'yours' => ! $held && $step->isPickedUp() && (int) $step->attempt->assignee_id === (int) $this->person()->getKey(),
-            'untouched' => ! $step->isPickedUp(),
+            'untouched' => ! $held && ! $step->isPickedUp(),
             default => true,
         };
     }
@@ -426,6 +426,7 @@ class MyQueue extends Page implements HasTable
             'subject',
             'subjectEmploymentRecord.orgUnit',
             'subjectEmploymentRecord.reportsTo',
+            'holdsPutDown',
         ]);
 
         return $queue;

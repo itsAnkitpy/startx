@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -411,6 +412,21 @@ class ProcessCase extends Model
     public function liveSteps(): HasMany
     {
         return $this->steps()->whereNull('superseded_at');
+    }
+
+    /**
+     * The holds nobody has: put down as their holder left, for whoever else the step belongs to
+     * {@see Succession}, and not picked up since. The step is still on hold.
+     */
+    public function holdsPutDown(): HasMany
+    {
+        return $this->steps()
+            ->where('outcome', 'held')
+            ->whereNotNull('superseded_at')
+            ->whereNotExists(fn (QueryBuilder $newer): QueryBuilder => $newer->from('case_steps as newer')
+                ->whereColumn('newer.case_id', 'case_steps.case_id')
+                ->whereColumn('newer.sequence', 'case_steps.sequence')
+                ->whereColumn('newer.id', '>', 'case_steps.id'));
     }
 
     /**

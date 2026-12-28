@@ -411,7 +411,14 @@ it('refuses, with the reason and changing nothing, a number it never raised, one
     TenantContext::run($this->meridian, function () use ($deepaks) {
         expect(closedStep($deepaks, 2))->toBeNull()
             ->and(closedStep($deepaks, 5)->outcome)->toBe('held');
+
+        // Put down as whoever held it left, it is on hold still.
+        IntegrationAttempt::query()->where('case_id', $deepaks->getKey())->where('step_sequence', 5)->update(['ticket_number' => '4513']);
+        closedStep($deepaks, 5)->forceFill(['superseded_at' => now()])->save();
     });
+
+    closedSay('4513', $key)->assertUnprocessable()
+        ->assertExactJson(['message' => '[Laptop returned] is on hold, so the closed ticket did not approve it. Its people answer it in StartX.']);
 });
 
 it('refuses a closed ticket on a step that is not a helpdesk\'s to finish', function (array $shape) {

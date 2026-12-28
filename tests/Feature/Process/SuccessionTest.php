@@ -2,9 +2,12 @@
 
 use App\Authorization\AdministratorFloor;
 use App\Exceptions\ProcessRefused;
+use App\Filament\Pages\MyQueue;
 use App\Models\CaseEvent;
 use App\Models\CaseStep;
 use App\Models\EmploymentRecord;
+use App\Models\FormDefinition;
+use App\Models\FormField;
 use App\Models\OrgUnit;
 use App\Models\ProcessCase;
 use App\Models\ProcessStep;
@@ -17,6 +20,7 @@ use App\Models\User;
 use App\Process\AssigneeResolver;
 use App\Process\CaseEngine;
 use App\Tenancy\TenantContext;
+use Livewire\Livewire;
 
 /*
 | Step 4 of module 03: somebody leaving for good.
@@ -261,6 +265,44 @@ it('puts an approval down again when whoever takes the work on raised that reque
         $engine->decide($request->fresh(), 2, 'approved', $world['chandni']);
 
         expect($request->fresh()->state)->toBe(ProcessCase::Closed);
+    });
+});
+
+it('keeps a hold, and what was filled in on it, when the step goes to whoever else it belongs to', function () {
+    TenantContext::run($this->meridian, function () {
+        $world = rakeshsDeparture();
+        roleHeldOver($world['chandni'], 'hr_head', 'HR head', $world['shimla']);
+
+        $hiring = ProcessTemplate::factory()->named('hiring', 'Hiring')->about('none')->create();
+        ProcessStep::factory()->of($hiring)->at(1, 1)->named('Ask')->heldBy($world['priya']->work_email)->offering('approved')->create();
+        ProcessStep::factory()->of($hiring)->at(2, 2)->named('HR approval')->heldByTheRoleAnywhere('hr_head')->offering('approved', 'held')
+            ->asking(FormDefinition::nextVersion('salary_check', 'Salary check', [
+                ['key' => 'pay', 'label' => 'Pay we would agree', 'type' => FormField::Text, 'required' => false],
+            ]))->create();
+        $hiring->publish();
+
+        $engine = new CaseEngine;
+        $request = $engine->open($hiring, by: $world['priya']);
+        $engine->decide($request, 1, 'approved', $world['priya']);
+        $engine->decide($request->fresh(), 2, 'held', $world['rakesh'], ['pay' => 'Twelve lakh'], 'The salary is too high.');
+
+        Succession::handOver($world['rakeshsExit'], $world['priya'], $world['deepak'], '2026-09-20');
+
+        // Nobody has it, and it is still on hold: on the card, and under the filter's own words.
+        $queue = Livewire::actingAs($world['chandni'])->test(MyQueue::class);
+        $queue->filterTable('state', 'on_hold')->assertSee(['HR approval', 'Rakesh Menon put this on hold: The salary is too high.', 'Pick it up'])
+            ->filterTable('state', 'untouched')->assertDontSee('HR approval');
+
+        // Picked up, the hold is Chandni's to end, with what Rakesh filled in.
+        $picked = $engine->claim($request->fresh(), 2, $world['chandni']);
+
+        expect($picked->outcome)->toBe('held')
+            ->and($picked->payload)->toBe(['pay' => 'Twelve lakh']);
+
+        $engine->decide($request->fresh(), 2, 'approved', $world['chandni']);
+
+        expect($request->fresh()->state)->toBe(ProcessCase::Closed)
+            ->and($request->fresh()->answersSoFar()['pay'])->toBe('Twelve lakh');
     });
 });
 

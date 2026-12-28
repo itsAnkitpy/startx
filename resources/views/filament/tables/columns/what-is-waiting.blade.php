@@ -16,7 +16,7 @@
     $case = $waiting->case;
     $step = $waiting->step;
     $mine = $waiting->isPickedUp() && $waiting->attempt->assignee_id === auth()->id();
-    $onHold = $waiting->attempt?->outcome === 'held';
+    $onHold = $waiting->isOnHold();
     $nobodyHolds = $record['nobodyHolds'];
     $escalated = $record['escalated'];
     $whatWasSaid = $record['whatWasSaid'];

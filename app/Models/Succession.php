@@ -441,7 +441,7 @@ class Succession extends Model
     /**
      * One step changing hands, written into its own case as a transfer so the history says
      * who had it, who has it now and why. To nobody by name, it is put down again, for whoever
-     * it belongs to.
+     * it belongs to, and one on hold stays on hold {@see ProcessCase::holdsPutDown()}.
      */
     private static function moveOneStep(CaseStep $step, User $from, ?User $to, ?User $by, string $why, ProcessCase $settledIn): void
     {
