@@ -1,17 +1,22 @@
 <?php
 
 use App\Filament\Pages\AnswerThroughALink;
+use App\Models\EmploymentRecord;
 use App\Models\FormField;
 use App\Models\IssuedDocument;
 use App\Models\Office;
+use App\Models\OrgUnit;
 use App\Models\ProcessCase;
 use App\Models\ProcessTemplate;
+use App\Models\Role;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Process\AssigneeResolver;
 use App\Process\AvailableStep;
 use App\Process\AvailableSteps;
 use App\Process\CaseEngine;
 use App\Process\Onboarding;
+use App\Settings\Settings;
 use App\Tenancy\Rls;
 use App\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
@@ -515,4 +520,48 @@ function priyaCreatesAsha(array $answers = []): void
         'work_email' => 'asha@meridian.test',
         ...$answers,
     ]);
+}
+
+/*
+| Nilgiri Tea, a new company holding the three ready-made processes, from module 12 step 1 on.
+*/
+
+/** The newest version of one of its processes that has not been replaced. */
+function starter(string $key): ProcessTemplate
+{
+    return ProcessTemplate::query()->where('key', $key)->where('status', '!=', ProcessTemplate::Archived)->latest('version')->first();
+}
+
+/** Somebody at Nilgiri, holding these roles over one part of the company, or over all of it. */
+function atNilgiri(string $first, array $roles = [], ?OrgUnit $over = null, ?OrgUnit $in = null): User
+{
+    $person = User::factory()->named($first.' Rao')->create(['work_email' => strtolower($first).'@nilgiri.test']);
+
+    if ($in !== null) {
+        EmploymentRecord::factory()->forPerson($person)->in($in)->basedAt(Office::factory()->create())->create();
+    }
+
+    foreach ($roles as $role) {
+        Role::query()->where('key', $role)->sole()->assignments()->create([
+            'user_id' => $person->getKey(),
+            'org_unit_id' => $over?->getKey(),
+            'includes_descendants' => true,
+        ]);
+    }
+
+    return $person;
+}
+
+/** Everybody the three processes wait on, over the whole company, and Anjali to run it. */
+function nilgiriIsStaffed(): User
+{
+    $anjali = atNilgiri('Anjali', [Role::AdministratorKey]);
+    atNilgiri('Priya', ['hr_head', 'finance_approver']);
+    atNilgiri('Imran', ['it', 'admin']);
+    atNilgiri('Meera', ['manager']);
+    atNilgiri('Chandni', ['director']);
+
+    app(Settings::class)->set(AssigneeResolver::StandInSetting, $anjali->getKey());
+
+    return $anjali;
 }

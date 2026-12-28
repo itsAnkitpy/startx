@@ -2,8 +2,10 @@
 
 namespace App\Filament\Resources\Processes;
 
+use App\Filament\Resources\Processes\Pages\EditProcess;
 use App\Filament\Resources\Processes\Pages\ListProcesses;
 use App\Filament\Resources\Processes\Pages\ViewProcess;
+use App\Models\ProcessCase;
 use App\Models\ProcessTemplate;
 use App\Policies\ProcessTemplatePolicy;
 use App\Process\ProcessInWords;
@@ -22,8 +24,8 @@ use Illuminate\Database\Eloquent\Builder;
 use UnitEnum;
 
 /**
- * The company's processes: a list, and one process read in plain words and made live (module
- * 12 step 1). Changing one arrives with the steps after this one.
+ * The company's processes: a list, one process read in plain words and made live (module 12
+ * step 1), and the steps of a draft edited (step 2).
  *
  * Replaced versions are left out until the history that explains them is built (step 8).
  * Whether somebody may open it is {@see ProcessTemplatePolicy}.
@@ -72,6 +74,11 @@ class ProcessResource extends Resource
                     ->wrap()
                     ->placeholder('None')
                     ->state(fn (ProcessTemplate $record): string => implode(', ', array_keys((new StaffingCheck($record))->jobsNobodyHolds()))),
+
+                TextColumn::make('on_older_versions')
+                    ->label('Running on older versions')
+                    ->placeholder('None')
+                    ->state(self::onOlderVersions(...)),
             ])
             ->defaultSort(fn (Builder $query): Builder => $query->orderBy('name')->orderBy('version'))
             ->paginated(false)
@@ -129,6 +136,7 @@ class ProcessResource extends Resource
         return [
             'index' => ListProcesses::route('/'),
             'view' => ViewProcess::route('/{record}'),
+            'edit' => EditProcess::route('/{record}/edit'),
         ];
     }
 
@@ -136,6 +144,16 @@ class ProcessResource extends Resource
     private static function saysNothing(TextEntry $component): bool
     {
         return blank($component->getState());
+    }
+
+    /** How many cases still run on a version this one replaced. They finish there. */
+    private static function onOlderVersions(ProcessTemplate $process): ?int
+    {
+        return $process->status !== ProcessTemplate::Published ? null : (ProcessCase::query()
+            ->whereNull('closed_at')
+            ->whereNull('cancelled_at')
+            ->whereHas('template', fn (Builder $version) => $version->where('key', $process->key)->where('status', ProcessTemplate::Archived))
+            ->count() ?: null);
     }
 
     /** A first draft has never run, so it is off. A later one waits beside the live version. */

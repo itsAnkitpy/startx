@@ -216,6 +216,36 @@ class ProcessRefused extends RuntimeException
         );
     }
 
+    /** A draft somebody made live, or threw away, while this person was still working on it. */
+    public static function noLongerADraft(string $name, int $version): self
+    {
+        return new self(
+            "Version {$version} of \"{$name}\" is no longer a draft. Somebody has made it live or discarded it since "
+            .'you opened it. Open the process again to see it as it is now.'
+        );
+    }
+
+    /** Two people on one draft: the second to save it, or to make it live, has not seen what the first did. */
+    public static function somebodySavedItFirst(string $who, string $when): self
+    {
+        return new self(
+            "{$who} saved this draft at {$when}, after you opened it. Nothing was changed, so that theirs is "
+            .'not lost. Open it again to see what they did first.'
+        );
+    }
+
+    /** The only version a company has of a process it cannot make again. */
+    public static function theOnlyVersionStays(string $name): self
+    {
+        return new self("\"{$name}\" has never been made live, so this draft is the only one there is. Reset it instead.");
+    }
+
+    /** @param  list<string>  $why  one sentence each */
+    public static function thatStepStays(string $step, array $why): self
+    {
+        return new self("\"{$step}\" cannot be deleted. ".implode(' ', $why));
+    }
+
     /*
     | Running a case
     */

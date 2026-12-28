@@ -681,8 +681,9 @@ final class CaseEngine
      * the company's wording, the statement from our own page, all with the company's
      * letterhead, footer and signature, read once so a picture gone missing refuses the lot.
      *
-     * ponytail: only the queue's approval issues. A letters step offers nothing else, so
-     * neither way out of a hold and no link can reach one; give them this call if one ever can.
+     * ponytail: only the queue's approval issues. {@see PublishCheck} refuses a letters step
+     * answered through a link, or an exit's that may be held, so neither a link nor a way out
+     * of a hold can reach one; give them this call if one ever can.
      *
      * @param  list<string>  $kinds
      */
@@ -1705,6 +1706,7 @@ final class CaseEngine
 
         return $from->case->template->steps
             ->filter(fn (ProcessStep $step): bool => $step->group_no < $from->step->group_no
+                && $step->answers() === null
                 && ($only === null || $step->sequence === $only)
                 && $this->reader->wants($from->case, $step))
             ->values();
@@ -1730,6 +1732,12 @@ final class CaseEngine
 
         if ($target->group_no >= $from->step->group_no) {
             throw ProcessRefused::aSendBackOnlyGoesBackwards($from->step->name, $target->name);
+        }
+
+        // An offer is answered once, so there would be nothing on it to answer. It goes back to
+        // the step that issues the offer, and {@see self::reopen()} asks for the answer again.
+        if ($target->answers() !== null) {
+            throw ProcessRefused::nothingWaitsForThatAnswer($target->name, strtolower(IssuedDocument::nameOf($target->answers())));
         }
 
         // A step naming where it sends a case back sends it nowhere else: HR's dispute goes
@@ -1765,6 +1773,9 @@ final class CaseEngine
      * with a reason. The engine does not decide on the client's behalf which correct work
      * is now worthless.
      *
+     * The one exception is an acceptance of the document this step is about to issue again. An
+     * offer corrected after Asha accepted it would otherwise count as accepted by her unseen.
+     *
      * @param  User|null  $by  whoever sent it back, or nobody where a link declined a document
      * @param  array{name: string|null, email: string|null, filled_in_by?: string, sent_on_whatsapp_by?: string, phone?: string}|array{}  $answeredBy  whoever declined it through their link
      */
@@ -1781,6 +1792,17 @@ final class CaseEngine
             'sequence' => $target->sequence,
             'answered_by' => $answeredBy,
         ]));
+
+        $accepted = CaseStep::query()
+            ->where('case_id', $case->getKey())
+            ->whereNull('superseded_at')
+            ->where('outcome', 'approved')
+            ->pluck('sequence');
+
+        $case->template->steps
+            ->filter(fn (ProcessStep $step): bool => in_array($step->answers(), $target->issues(), true)
+                && $accepted->contains($step->sequence))
+            ->each(fn (ProcessStep $step) => $this->reopen($case, $step, $by, $answeredBy));
     }
 
     /**

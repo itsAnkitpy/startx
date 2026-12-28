@@ -3,7 +3,9 @@
 namespace App\Models;
 
 use App\Exceptions\ProcessRefused;
+use App\Process\DraftSteps;
 use App\Process\PublishCheck;
+use App\Process\StarterProcesses;
 use App\Tenancy\BelongsToTenant;
 use Database\Factories\ProcessTemplateFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -30,7 +32,8 @@ use Illuminate\Support\Facades\DB;
  * `version` and `status` are deliberately absent from what a form may fill. Both are
  * the engine's own answers — the version comes from counting what already exists, and
  * the status changes only by going live or being retired, each of which is an act with
- * checks behind it. Who made it live and when are written by that same act. The same reason
+ * checks behind it. Who made it live and when are written by that same act, and who last saved
+ * a draft by {@see DraftSteps}. The same reason
  * a case's closing date is not fillable either.
  */
 #[Fillable(['key', 'name', 'subject_kind'])]
@@ -87,6 +90,12 @@ class ProcessTemplate extends Model
     public function madeLiveBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'made_live_by');
+    }
+
+    /** Whoever last saved this draft. Nobody on one opened and not saved yet. */
+    public function savedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'saved_by');
     }
 
     /**
@@ -170,7 +179,7 @@ class ProcessTemplate extends Model
             // Copied rather than listed column by column, the same way the steps below
             // are, so a column added to this table later carries into the next version
             // instead of quietly not.
-            $draft = $this->replicate(['tenant_id', 'made_live_at', 'made_live_by']);
+            $draft = $this->replicate(['tenant_id', 'made_live_at', 'made_live_by', 'saved_by']);
             $draft->version = (int) static::query()->where('key', $this->key)->max('version') + 1;
             $draft->status = self::Draft;
             $draft->save();
@@ -185,5 +194,119 @@ class ProcessTemplate extends Model
 
             return $draft;
         });
+    }
+
+    /** The version in use now, or null on a process never made live. */
+    public function liveVersion(): ?self
+    {
+        return static::query()->where('key', $this->key)->where('status', self::Published)->first();
+    }
+
+    /** The version being written, or null. There is one at most: {@see draftNextVersion()}. */
+    public function unfinishedDraft(): ?self
+    {
+        return static::query()->where('key', $this->key)->where('status', self::Draft)->first();
+    }
+
+    /**
+     * The draft somebody edits: the unfinished one where there is one, whoever began it, and
+     * otherwise the next version of what is live now. That may not be this one: a page left
+     * open since before a colleague made a newer version live still holds the one it replaced,
+     * and copying that would quietly undo what they changed.
+     */
+    public function draftToEdit(): self
+    {
+        return DB::transaction(function (): self {
+            // Held while it looks, so two people pressing "Edit" together share one draft
+            // instead of the second being refused. Newest first, the order going live takes
+            // them in, so that neither waits on the other for ever.
+            static::query()->where('key', $this->key)->orderByDesc('id')->lockForUpdate()->pluck('id');
+
+            return $this->unfinishedDraft() ?? ($this->liveVersion() ?? $this)->draftNextVersion();
+        });
+    }
+
+    /**
+     * Throw this draft away. What is live is not touched.
+     *
+     * Refused where nothing is live, because a company has one of each process and nothing
+     * would add it back. {@see resetToReadyMade()} is the way to start that one again.
+     */
+    public function discard(): void
+    {
+        DB::transaction(function (): void {
+            $this->holdAsADraft();
+
+            if ($this->liveVersion() === null) {
+                throw ProcessRefused::theOnlyVersionStays($this->name);
+            }
+
+            $this->emptyOut();
+            $this->delete();
+        });
+    }
+
+    /**
+     * Put the ready-made steps and questions into this process's draft, in place of whatever it
+     * holds, and hand that draft back. What is live is not touched.
+     */
+    public function resetToReadyMade(User $by): self
+    {
+        return DB::transaction(function () use ($by): self {
+            $draft = $this->draftToEdit();
+            $draft->holdAsADraft();
+            $draft->emptyOut();
+
+            StarterProcesses::fill($draft);
+            $draft->wasSavedBy($by);
+
+            return $draft;
+        });
+    }
+
+    /** Who saved it and when, for whoever saves next. Touched, because the steps are other rows. */
+    public function wasSavedBy(User $by): void
+    {
+        $this->saved_by = $by->getKey();
+        $this->touch();
+    }
+
+    /**
+     * Lock this row for the rest of the transaction, refusing anything no longer a draft: a
+     * colleague may have made it live, or thrown it away, since this copy was read.
+     */
+    public function holdAsADraft(): void
+    {
+        $status = static::query()->whereKey($this->getKey())->lockForUpdate()->value('status');
+
+        if ($status !== self::Draft) {
+            throw ProcessRefused::noLongerADraft($this->name, $this->version);
+        }
+    }
+
+    /** Take every step off this draft, with the questions written only for it. */
+    private function emptyOut(): void
+    {
+        $forms = $this->steps()->pluck('form_definition_id')->filter()->all();
+
+        $this->steps()->delete();
+        $this->unsetRelation('steps');
+        self::dropTheUnasked($forms);
+    }
+
+    /**
+     * Delete those of these questions that are still a draft and that no step asks any more.
+     * Questions a live version asks, or another process, stay: a new draft points at the live
+     * version's own.
+     *
+     * @param  array<int>  $forms
+     */
+    public static function dropTheUnasked(array $forms): void
+    {
+        FormDefinition::query()
+            ->whereKey($forms)
+            ->where('status', FormDefinition::Draft)
+            ->whereNotIn('id', ProcessStep::query()->whereNotNull('form_definition_id')->select('form_definition_id'))
+            ->delete();
     }
 }

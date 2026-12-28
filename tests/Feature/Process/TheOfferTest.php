@@ -452,6 +452,38 @@ it('lets HR chase Asha by name with a fresh link, once a day', function () {
     });
 });
 
+it('asks her again when an accepted offer goes back to be corrected, and never sends the case back to her answer', function () {
+    TenantContext::run($this->meridian, function () {
+        $draft = (new Onboarding)->process()->draftNextVersion();
+        $draft->steps()->where('sequence', 8)->sole()->update(['allowed_outcomes' => ['approved', 'sent_back']]);
+        $draft->fresh()->publish();
+
+        ashaIsStarted();
+        ashaIsApproved();
+        priyaOffersAsha();
+        Livewire::test(AnswerThroughALink::class, ['token' => theLastLinkSentTo('asha@personal.example')])->call('answer', 'approved')->assertHasNoErrors();
+
+        $engine = new CaseEngine;
+        $waiting = (new AvailableSteps)->for(ashasOnboarding())->sole();
+
+        expect($engine->whereItCanGoBackTo($waiting)->pluck('sequence')->all())->toBe([1, 2, 3, 4, 5, 6])
+            ->and(fn () => $engine->decide(ashasOnboarding(), 8, 'sent_back', whoMayHire('priya'), reason: 'The pay is wrong.', sendBackTo: 7))
+            ->toThrow(ProcessRefused::class, 'has no offer letter waiting for an answer');
+
+        $engine->decide(ashasOnboarding(), 8, 'sent_back', whoMayHire('priya'), reason: 'The pay is wrong.', sendBackTo: 6);
+        expect(whatAshaWaitsOn())->toBe(['Issue the offer']);
+
+        // The corrected offer waits on Asha, and what she accepted before stays on record.
+        priyaOffersAsha(pay: 700000);
+        expect(whatAshaWaitsOn())->toBe(['Candidate answers the offer']);
+
+        Livewire::test(AnswerThroughALink::class, ['token' => theLastLinkSentTo('asha@personal.example')])->call('answer', 'approved')->assertHasNoErrors();
+
+        expect(array_map(fn (IssuedDocument $offer): ?string => $offer->answer, ashasOffers()))->toBe(['accepted', 'accepted'])
+            ->and(whatAshaWaitsOn())->toBe(['Issue the appointment letter']);
+    });
+});
+
 it('tells her she may only accept an offer whose step offers no decline', function () {
     TenantContext::run($this->meridian, function () {
         $draft = (new Onboarding)->process()->draftNextVersion();

@@ -34,6 +34,9 @@ final readonly class StaffingCheck
      * The jobs nobody in the whole company can do today, each with its steps. These stop it
      * going live. Keyed by the job itself, which is all the list of processes has room for.
      *
+     * A late step's extra person is one of them: with nobody there the step would reach nobody
+     * new, and the only sign of it would be a step sitting late.
+     *
      * @return array<string, string>
      */
     public function jobsNobodyHolds(): array
@@ -41,23 +44,33 @@ final readonly class StaffingCheck
         $names = $this->roleNames();
         $problems = [];
 
-        foreach ($this->stepsByRole() as $role => $steps) {
-            if ($this->people->whoHoldsTheRole((string) $role)->isNotEmpty()) {
-                continue;
-            }
+        // Two roles may carry the same name, and one role may do a step and pick up another
+        // when it is late. Everything about one name is said under it.
+        $say = function (string $name, string $problem) use (&$problems): void {
+            $problems[$name] = (isset($problems[$name]) ? $problems[$name].' ' : '').$problem;
+        };
 
-            // Two roles may carry the same name, and then both are said under it.
-            $name = $names[$role] ?? $role;
-            $problems[$name] = (isset($problems[$name]) ? $problems[$name].' ' : '').(isset($names[$role])
-                ? "Nobody who can sign in holds the role \"{$names[$role]}\", which does {$this->listed($steps)}. Give it to somebody first."
-                : "There is no role called \"{$role}\", which does {$this->listed($steps)}.");
+        foreach (['assignee_rule' => 'which does %s', 'escalate_to' => 'which gets %s when it is late'] as $rule => $words) {
+            foreach ($this->stepsByRole($rule, 'role_in_scope', 'role_global') as $role => $steps) {
+                if ($this->people->whoHoldsTheRole((string) $role)->isNotEmpty()) {
+                    continue;
+                }
+
+                $does = sprintf($words, $this->listed($steps));
+
+                $say($names[$role] ?? (string) $role, isset($names[$role])
+                    ? "Nobody who can sign in holds the role \"{$names[$role]}\", {$does}. Give it to somebody first."
+                    : "There is no role called \"{$role}\", {$does}.");
+            }
         }
 
-        foreach ($this->template->steps as $step) {
-            $email = $step->assignee_rule['email'] ?? null;
+        foreach (['assignee_rule' => '%s does %s', 'escalate_to' => '%s gets %s when it is late'] as $rule => $words) {
+            foreach ($this->template->steps as $step) {
+                $email = (string) ($step->{$rule}['email'] ?? '');
 
-            if (($step->assignee_rule['kind'] ?? null) === 'specific_user' && ! $this->people->canAct((string) $email)) {
-                $problems[$email] = "{$email} does {$this->listed([$step])} and cannot sign in. Choose somebody else.";
+                if (($step->{$rule}['kind'] ?? null) === 'specific_user' && ! $this->people->canAct($email)) {
+                    $say($email, sprintf($words, $email, $this->listed([$step])).' and cannot sign in. Choose somebody else.');
+                }
             }
         }
 
@@ -76,7 +89,7 @@ final readonly class StaffingCheck
         $names = $this->roleNames();
         $gaps = [];
 
-        foreach ($this->stepsByRole('role_in_scope') as $role => $steps) {
+        foreach ($this->stepsByRole('assignee_rule', 'role_in_scope') as $role => $steps) {
             $parts = $this->people->partsWhereNobodyHolds((string) $role)->map(fn (OrgUnit $unit): string => $unit->name);
 
             // A job nobody holds anywhere is a reason to stop, and is said there.
@@ -101,15 +114,14 @@ final readonly class StaffingCheck
         return $this->people->theFallbackPerson() !== null;
     }
 
-    /** @return array<string, list<ProcessStep>> the steps each role does, in order */
-    private function stepsByRole(string ...$kinds): array
+    /** @return array<string, list<ProcessStep>> the steps each role is named on by this rule, in order */
+    private function stepsByRole(string $rule, string ...$kinds): array
     {
-        $kinds = $kinds ?: ['role_in_scope', 'role_global'];
         $byRole = [];
 
         foreach ($this->template->steps as $step) {
-            if (in_array($step->assignee_rule['kind'] ?? null, $kinds, true)) {
-                $byRole[(string) ($step->assignee_rule['role'] ?? '')][] = $step;
+            if (in_array($step->{$rule}['kind'] ?? null, $kinds, true)) {
+                $byRole[(string) ($step->{$rule}['role'] ?? '')][] = $step;
             }
         }
 

@@ -11,7 +11,6 @@ use App\Filament\Resources\Processes\Pages\ViewProcess;
 use App\Filament\Resources\Processes\ProcessResource;
 use App\Models\Delegation;
 use App\Models\Designation;
-use App\Models\EmploymentRecord;
 use App\Models\FormDefinition;
 use App\Models\FormField;
 use App\Models\Office;
@@ -54,45 +53,6 @@ beforeEach(function () {
         StarterProcesses::seed();
     });
 });
-
-function starter(string $key): ProcessTemplate
-{
-    return ProcessTemplate::query()->where('key', $key)->where('status', '!=', ProcessTemplate::Archived)->latest('version')->first();
-}
-
-/** Somebody at Nilgiri, holding these roles over one part of the company, or over all of it. */
-function atNilgiri(string $first, array $roles = [], ?OrgUnit $over = null, ?OrgUnit $in = null): User
-{
-    $person = User::factory()->named($first.' Rao')->create(['work_email' => strtolower($first).'@nilgiri.test']);
-
-    if ($in !== null) {
-        EmploymentRecord::factory()->forPerson($person)->in($in)->basedAt(Office::factory()->create())->create();
-    }
-
-    foreach ($roles as $role) {
-        Role::query()->where('key', $role)->sole()->assignments()->create([
-            'user_id' => $person->getKey(),
-            'org_unit_id' => $over?->getKey(),
-            'includes_descendants' => true,
-        ]);
-    }
-
-    return $person;
-}
-
-/** Everybody the three processes wait on, over the whole company, and Anjali to run it. */
-function nilgiriIsStaffed(): User
-{
-    $anjali = atNilgiri('Anjali', [Role::AdministratorKey]);
-    atNilgiri('Priya', ['hr_head', 'finance_approver']);
-    atNilgiri('Imran', ['it', 'admin']);
-    atNilgiri('Meera', ['manager']);
-    atNilgiri('Chandni', ['director']);
-
-    app(Settings::class)->set(AssigneeResolver::StandInSetting, $anjali->getKey());
-
-    return $anjali;
-}
 
 /** A hiring request raised by this person, for one post in this part of the company. */
 function askedFor(User $by, OrgUnit $department, array $over = []): ProcessCase

@@ -44,7 +44,7 @@ final class ProcessInWords
     }
 
     /**
-     * @return list<array{step: string, who: string, may: string, opens: string, limit: string, asks: list<string>, does: list<string>}>
+     * @return list<array{step: string, who: string, may: string, opens: string, only_if: string|null, limit: string, asks: list<string>, does: list<string>}>
      */
     public function steps(): array
     {
@@ -53,6 +53,7 @@ final class ProcessInWords
             'who' => ucfirst($this->who((array) $step->assignee_rule)),
             'may' => $this->mayAnswer($step),
             'opens' => $this->opens($step),
+            'only_if' => ($onlyIf = $this->onlyIf($step)) === null ? null : ucfirst($onlyIf),
             'limit' => $this->limit($step),
             'asks' => ($step->form?->fields ?? collect())->map($this->asks(...))->values()->all(),
             'does' => $this->does($step),
@@ -118,7 +119,7 @@ final class ProcessInWords
                 'held' => 'Put on hold',
                 'sent_back' => match (true) {
                     $document !== null => "Decline the {$document}",
-                    $step->sendsBackTo() !== null => "Send back to step {$step->sendsBackTo()}",
+                    $step->sendsBackTo() !== null => "Send back to {$this->theStepAt($step->sendsBackTo())}",
                     default => 'Send back to an earlier step',
                 },
                 default => $outcome,
@@ -139,11 +140,25 @@ final class ProcessInWords
             $when .= ', at the same time as '.($beside->count() === 1 ? 'step ' : 'steps ').$beside->pluck('sequence')->join(', ', ' and ');
         }
 
+        $onlyIf = $this->onlyIf($step);
+
+        return $onlyIf === null ? $when.'.' : "{$when}, and {$onlyIf}";
+    }
+
+    /** What has to be true for this step to be asked for at all, or null when it always is. */
+    private function onlyIf(ProcessStep $step): ?string
+    {
         $sets = array_filter((array) $step->open_conditions);
 
-        return $sets === []
-            ? $when.'.'
-            : $when.', and only if '.$this->either($sets).'. Otherwise it is skipped.';
+        return $sets === [] ? null : 'only if '.$this->either($sets).'. Otherwise it is skipped.';
+    }
+
+    /** Another step by its name, because its number changes as steps are moved. */
+    private function theStepAt(int $sequence): string
+    {
+        $named = $this->process->steps->firstWhere('sequence', $sequence)?->name;
+
+        return $named === null ? "step {$sequence}, which is not here" : "\"{$named}\"";
     }
 
     private function limit(ProcessStep $step): string
@@ -222,7 +237,7 @@ final class ProcessInWords
             ($action['action'] ?? null) === Outbox::OpenATicket => "Opens a ticket through the connection {$connection} {$when}: \"".($action['title'] ?? '').'"'
                 .(blank($action['details'] ?? null) ? '.' : ", with the details \"{$action['details']}\".")
                 .(($action[Outbox::ApprovesWhenClosed] ?? false) ? ' The step is approved when that ticket is closed.' : ''),
-            ($action['action'] ?? null) === Outbox::CloseATicket => 'Closes the ticket '.(isset($action['opened_by_step']) ? "step {$action['opened_by_step']}" : 'this step').' opened, '.$when.'.',
+            ($action['action'] ?? null) === Outbox::CloseATicket => 'Closes the ticket '.(isset($action['opened_by_step']) ? $this->theStepAt((int) $action['opened_by_step']) : 'this step').' opened, '.$when.'.',
             default => 'Does something this page cannot describe yet, '.$when.'.',
         };
     }

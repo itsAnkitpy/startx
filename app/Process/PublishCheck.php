@@ -9,6 +9,7 @@ use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
 use App\Models\ProcessStep;
 use App\Models\ProcessTemplate;
+use App\Models\SettlementLine;
 use App\Settings\SettingDeclaration;
 use App\Settings\Settings;
 use Illuminate\Support\Collection;
@@ -100,6 +101,7 @@ final readonly class PublishCheck
         return array_merge(
             $this->problemsWithWhatCannotBeLeftOut($steps),
             $this->problemsWithTheOrderTheyRunIn($steps),
+            $this->problemsWithLettersAndFigures($steps),
             $steps->flatMap(fn (ProcessStep $step) => $this->problemsWithStep($step, $asked))->all(),
         );
     }
@@ -139,6 +141,13 @@ final readonly class PublishCheck
         foreach (array_diff_key($locked, array_flip($alwaysAsked)) as $question) {
             $problems[] = $this->at($first)." has to ask \"{$question}\" on every case and need an answer, because StartX "
                 .'uses it later. You can reword the question.';
+        }
+
+        // Who may raise a request is asked before there is one, so only these two can answer it.
+        if ($this->template->key === Onboarding::HiringRequest
+            && ! in_array($first->assignee_rule['kind'] ?? null, ['role_global', 'specific_user'], true)) {
+            $problems[] = $this->at($first).' has to go to anybody with a role, or to one person. Otherwise '
+                .'nobody could raise a request.';
         }
 
         if ($this->template->key !== Onboarding::Process) {
@@ -227,6 +236,55 @@ final readonly class PublishCheck
             }
 
             $previous = $step;
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Letters that would never be sent, and settlement figures that would be wrong, with nothing
+     * saying so. The engine issues a step's letters only as somebody signed in approves it, so a
+     * link, or an exit's hold closed as disputed, passes the step and sends none. The settlement
+     * statement counts only what is filed by the time it goes out. And a leaver may own up to
+     * what they owe, never say what they are owed.
+     *
+     * Only asked of a draft, for the reason {@see self::problemsWithWhatCannotBeLeftOut()} gives.
+     *
+     * @param  Collection<int, ProcessStep>  $steps
+     * @return list<string>
+     */
+    private function problemsWithLettersAndFigures(Collection $steps): array
+    {
+        if ($this->template->status !== ProcessTemplate::Draft) {
+            return [];
+        }
+
+        $statement = $steps->first(fn (ProcessStep $step): bool => in_array(IssuedDocument::SettlementStatement, $step->issues(), true));
+        $problems = [];
+
+        foreach ($steps as $step) {
+            $at = $this->at($step);
+            $byLink = $step->participant_kind === 'external';
+            $figures = ($step->form?->fields ?? collect())->whereNotNull('settles_as');
+
+            if ($byLink && $step->issues() !== []) {
+                $problems[] = "{$at} sends a letter, so somebody who signs in has to do it. Through a link the letter would never be sent.";
+            }
+
+            if ($step->issues() !== [] && $this->template->subject_kind === 'employee' && in_array('held', (array) $step->allowed_outcomes, true)) {
+                $problems[] = "{$at} sends a letter and may be put on hold. A hold can be closed without approving, and then "
+                    .'the letter would never be sent. Untick "Put it on hold" on that step.';
+            }
+
+            if ($byLink && $figures->contains('settles_as', SettlementLine::Payable)) {
+                $problems[] = "{$at} asks what the company owes the person leaving, so somebody who signs in has to do it. "
+                    .'Through a link, they would say it themselves.';
+            }
+
+            if ($statement !== null && $step->isNot($statement) && $step->group_no >= $statement->group_no && $figures->isNotEmpty()) {
+                $problems[] = "{$at} asks for an amount for the settlement, and does not run before {$this->at($statement)}, "
+                    .'which sends the settlement statement. The amount would be missing from it.';
+            }
         }
 
         return $problems;
@@ -382,6 +440,28 @@ final readonly class PublishCheck
             $sameRole !== null ? $at.'as '.$this->at($sameRole).' does, and the same role holds both. '
                 .'Ask for it on one of them: answering one would free what the other set aside.' : null,
         ]));
+    }
+
+    /**
+     * Steps that may send a case back with no step before them, so that whoever does one is
+     * shown a button that is refused every time.
+     *
+     * Asked by "Make live" on the screen and not among {@see problems()}: such a process runs,
+     * and a case's history reads those to say that an old version was broken.
+     *
+     * @return list<string>
+     */
+    public function sendsBackToNowhere(): array
+    {
+        $steps = $this->template->steps;
+
+        return $steps->where('group_no', $steps->min('group_no'))
+            ->filter(fn (ProcessStep $step): bool => $step->answers() === null
+                && $step->sendsBackTo() === null
+                && in_array('sent_back', (array) $step->allowed_outcomes, true))
+            ->map(fn (ProcessStep $step): string => $this->at($step).' may send the case back, and no step runs before it.')
+            ->values()
+            ->all();
     }
 
     /**

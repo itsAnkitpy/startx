@@ -25,12 +25,42 @@ use App\Models\SettlementLine;
  */
 class StarterProcesses
 {
+    /** Each one's name and what it is about, by its key. */
+    private const ReadyMade = [
+        'exit' => ['Exit', 'employee'],
+        Onboarding::Process => ['Onboarding', 'candidate'],
+        Onboarding::HiringRequest => ['Hiring request', 'none'],
+    ];
+
     /** Write all three for the client company in scope. Called once, as the company is made. */
     public static function seed(): void
     {
-        self::exit();
-        self::onboarding();
-        self::hiringRequest();
+        foreach (self::ReadyMade as $key => [$name, $about]) {
+            $process = new ProcessTemplate(['key' => $key, 'name' => $name, 'subject_kind' => $about]);
+
+            // Neither is a field a screen may fill, so each is set here, as the import does.
+            $process->version = 1;
+            $process->status = ProcessTemplate::Draft;
+            $process->save();
+
+            self::fill($process);
+        }
+    }
+
+    /** Whether there is a ready-made one to go back to. */
+    public static function has(string $key): bool
+    {
+        return isset(self::ReadyMade[$key]);
+    }
+
+    /** Write the ready-made steps and questions into a draft that has none. */
+    public static function fill(ProcessTemplate $draft): void
+    {
+        match ($draft->key) {
+            'exit' => self::exit($draft),
+            Onboarding::Process => self::onboarding($draft),
+            Onboarding::HiringRequest => self::hiringRequest($draft),
+        };
     }
 
     /**
@@ -41,9 +71,8 @@ class StarterProcesses
      * refuse a resignation. The leaver only confirms, for the same reason: a "no" from them
      * would end their own exit.
      */
-    private static function exit(): void
+    private static function exit(ProcessTemplate $exit): void
     {
-        $exit = self::process('exit', 'Exit', 'employee');
         $clearance = ['allowed_outcomes' => ['approved', 'held'], 'sla_hours' => 48];
 
         self::step($exit, 1, 1, 'Manager clearance', [
@@ -133,9 +162,8 @@ class StarterProcesses
      * department head and HR, the offer and its answer, the appointment letter, IT and Admin
      * side by side, and the account.
      */
-    private static function onboarding(): void
+    private static function onboarding(ProcessTemplate $onboarding): void
     {
-        $onboarding = self::process(Onboarding::Process, 'Onboarding', 'candidate');
         $byHr = ['assignee_rule' => self::overTheDepartment('hr_head'), 'sla_hours' => 48];
         $approval = ['allowed_outcomes' => ['approved', 'rejected'], 'sla_hours' => 48];
         $contact = [
@@ -238,9 +266,8 @@ class StarterProcesses
      * Any manager raises it, the department head approves it, and the director too when the pay
      * is over the company's limit or nobody budgeted for the post.
      */
-    private static function hiringRequest(): void
+    private static function hiringRequest(ProcessTemplate $hiring): void
     {
-        $hiring = self::process(Onboarding::HiringRequest, 'Hiring request', 'none');
         $approval = ['allowed_outcomes' => ['approved', 'rejected', 'sent_back'], 'sla_hours' => 48];
 
         self::step($hiring, 1, 1, 'Raise the request', [
@@ -280,23 +307,16 @@ class StarterProcesses
         ]);
     }
 
-    private static function process(string $key, string $name, string $about): ProcessTemplate
-    {
-        $process = new ProcessTemplate(['key' => $key, 'name' => $name, 'subject_kind' => $about]);
-
-        // Neither is a field a screen may fill, so each is set here, as the import does.
-        $process->version = 1;
-        $process->status = ProcessTemplate::Draft;
-        $process->save();
-
-        return $process;
-    }
-
-    /** @param  list<array<string, mixed>>  $questions */
+    /**
+     * The next version of these questions, because a reset writes them beside the ones a live
+     * process still asks.
+     *
+     * @param  list<array<string, mixed>>  $questions
+     */
     private static function form(string $key, string $name, array $questions): FormDefinition
     {
         $form = new FormDefinition(['key' => $key, 'name' => $name]);
-        $form->version = 1;
+        $form->version = 1 + (int) FormDefinition::query()->where('key', $key)->max('version');
         $form->status = FormDefinition::Draft;
         $form->save();
 
