@@ -130,6 +130,7 @@ class ProcessCase extends Model
             'statutory_from' => 'immutable_date',
             'statutory_due_at' => 'immutable_date',
             'gratuity_due_at' => 'immutable_date',
+            'joining_date_moved_to' => 'immutable_date',
             'closed_at' => 'datetime',
             'cancelled_at' => 'datetime',
             'settings_snapshot' => 'array',
@@ -286,9 +287,21 @@ class ProcessCase extends Model
      */
     public function answersSoFar(): array
     {
-        $own = $this->liveSteps->sortBy('sequence')->pluck('payload')->collapse()->all();
+        $own = [...$this->liveSteps->sortBy('sequence')->pluck('payload')->collapse()->all(), ...$this->joiningDateMoved()];
 
         return $this->hiring_request_id === null ? $own : [...$this->hiringRequest->answersSoFar(), ...$own];
+    }
+
+    /**
+     * The joining date HR moved the candidate to, as an answer over the one on the forms, which
+     * stay as they were given. Empty until HR moves it. From then on it is the latest date given,
+     * so a newer one answered, such as on a revised offer, takes its place.
+     *
+     * @return array{joining_date?: string}
+     */
+    public function joiningDateMoved(): array
+    {
+        return $this->joining_date_moved_to === null ? [] : ['joining_date' => $this->joining_date_moved_to->toDateString()];
     }
 
     /** Whoever the case is about, by name: the person, or the candidate before there is one. */
@@ -508,8 +521,8 @@ class ProcessCase extends Model
         return $this->issuedDocuments()->whereIn('kind', IssuedDocument::kindsAnsweredThroughTheirLink());
     }
 
-    /** The day a candidate joins: the latest answer, so a revised offer's date stands. */
-    private function joiningDate(): ?CarbonImmutable
+    /** The day a candidate joins: the latest answer, or where HR has moved it since. */
+    public function joiningDate(): ?CarbonImmutable
     {
         $joining = $this->answersSoFar()['joining_date'] ?? null;
 

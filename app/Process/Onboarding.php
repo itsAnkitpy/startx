@@ -91,8 +91,8 @@ final class Onboarding
     }
 
     /**
-     * Whether this person may cancel this onboarding: whoever may start one from the request
-     * it came from (module 10 step 6, P24, Ankit, 9 December 2026).
+     * Whether this person may cancel this onboarding or change its joining date: whoever may
+     * start one from the request it came from (module 10 step 6, P24, Ankit, 9 December 2026).
      */
     public function mayCancel(User $person, ProcessCase $onboarding): bool
     {

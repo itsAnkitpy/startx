@@ -90,10 +90,16 @@ final readonly class AvailableStep
             || ($this->isPickedUp() && collect($this->attempt->candidates_at_claim)->contains('late', true));
     }
 
-    /** Whether it is on hold, by whoever has it or left by somebody whose work has been handed on. */
-    public function isOnHold(): bool
+    /** The hold on it: of whoever has it, or left by somebody whose work has been handed on. */
+    public function hold(): ?CaseStep
     {
         return $this->attempt?->outcome === 'held'
-            || $this->case->holdsPutDown->contains('sequence', $this->step->sequence);
+            ? $this->attempt
+            : $this->case->holdsPutDown->firstWhere('sequence', $this->step->sequence);
+    }
+
+    public function isOnHold(): bool
+    {
+        return $this->hold() !== null;
     }
 }

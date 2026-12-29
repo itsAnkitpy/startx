@@ -4,6 +4,7 @@ use App\Authorization\Permission;
 use App\Authorization\PermissionResolver;
 use App\Exceptions\ProcessRefused;
 use App\Filament\Pages\MyQueue;
+use App\Filament\Resources\Cases\Pages\ListCases;
 use App\Filament\Resources\Cases\Pages\ViewCase;
 use App\Models\CaseEvent;
 use App\Models\CaseStep;
@@ -13,12 +14,15 @@ use App\Models\ProcessCase;
 use App\Models\ProcessStep;
 use App\Models\ProcessTemplate;
 use App\Models\Role;
+use App\Models\SettlementLine;
+use App\Models\Succession;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Notifications\TemplateCatalogue;
 use App\Process\CaseEngine;
 use App\Tenancy\TenantContext;
 use Database\Seeders\MeridianSeeder;
+use Filament\Notifications\Notification;
 use Livewire\Livewire;
 
 /*
@@ -184,6 +188,49 @@ it('keeps the override to HR for that part of the company, never the person hold
 
         expect(CaseStep::query()->where('sequence', 3)->whereIn('case_id', [$deepaks->getKey(), $rohits->getKey()])->pluck('outcome')->all())
             ->toBe(['held', 'held']);
+    });
+});
+
+it('still shows a hold on an exit once whoever put it there hands over, and lets Rakesh override it without emailing them', function () {
+    TenantContext::run($this->meridian, function () {
+        $deepaks = ProcessCase::query()->where('subject_user_id', someoneAtMeridian('deepak')->getKey())->sole();
+        $chandni = someoneAtMeridian('chandni');
+        $priya = someoneAtMeridian('priya');
+        $priya->roleAssignments()->create(['role_id' => Role::query()->where('key', 'finance_head')->sole()->getKey(), 'org_unit_id' => null]);
+
+        (new CaseEngine)->claim($deepaks, 3, $priya);
+        (new CaseEngine)->decide($deepaks->fresh(), 3, 'held', $priya, [
+            'imprest_card_returned' => false,
+            'recover_from_them' => 40000,
+        ], 'Imprest card not returned');
+
+        // Deepak takes Priya's work on and may not answer on his own exit, so nobody has the hold.
+        $priyas = (new CaseEngine)->open($deepaks->template, $priya, $chandni, now()->addDays(21)->toDateString(), 'resignation');
+        Succession::handOver($priyas, someoneAtMeridian('deepak'), $chandni);
+
+        // Who put it there and why, and who can end it now.
+        Livewire::actingAs(someoneAtMeridian('rakesh'))->test(ListCases::class)
+            ->set('activeTab', ListCases::ExitsByDeadline)
+            ->assertSeeInOrder(['Finance clearance: Put on hold by Priya Nair', 'Imprest card not returned', 'Waiting on Chandni Verma.']);
+
+        Livewire::test(ViewCase::class, ['record' => $deepaks->getKey()])
+            ->assertSee('Put on hold by Priya Nair')
+            ->assertActionVisible('overrideHold')
+            ->callAction('overrideHold', ['reason' => 'Settlement is due Friday'])
+            ->assertHasNoActionErrors()
+            ->assertNotified(Notification::make()->success()->title('Hold overridden')
+                ->body('Priya Nair no longer had it, so they were not emailed.'))
+            ->assertSee("Closed over Priya Nair's hold by Rakesh Menon")
+            ->assertActionHidden('overrideHold');
+
+        $finance = CaseStep::query()->where('case_id', $deepaks->getKey())->where('sequence', 3)->whereNull('superseded_at')->sole();
+
+        // Priya's hold and the figure on it, as when somebody still has it.
+        expect($finance->outcome)->toBe('force_closed')
+            ->and((int) $finance->assignee_id)->toBe((int) $priya->getKey())
+            ->and($finance->payload)->toEqual(['imprest_card_returned' => false, 'recover_from_them' => 40000])
+            ->and((int) SettlementLine::query()->where('case_step_id', $finance->getKey())->sole()->entered_by)->toBe((int) $priya->getKey())
+            ->and(NotificationDelivery::query()->where('template_key', TemplateCatalogue::HoldOverriddenHolder)->exists())->toBeFalse();
     });
 });
 

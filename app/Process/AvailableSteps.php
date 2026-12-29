@@ -11,6 +11,7 @@ use App\Models\ProcessStep;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use DateTimeZone;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as CaseCollection;
 use Illuminate\Support\Collection;
 
@@ -76,13 +77,15 @@ final class AvailableSteps
      * cases — by department, or by the processes this person's roles ever appear in —
      * the day a real client's list is slow.
      *
+     * @param  ProcessCase|null  $only  ask about this one case, for a screen showing just it
      * @return Collection<int, AvailableStep>
      */
-    public function waitingOn(User $person, ?AssigneeResolver $resolver = null): Collection
+    public function waitingOn(User $person, ?AssigneeResolver $resolver = null, ?ProcessCase $only = null): Collection
     {
         $resolver ??= new AssigneeResolver;
 
         $open = ProcessCase::query()
+            ->when($only, fn (Builder $query) => $query->whereKey($only->getKey()))
             ->whereNull('closed_at')
             ->whereNull('cancelled_at')
             ->get();
@@ -131,9 +134,9 @@ final class AvailableSteps
         $cases->filter(fn (ProcessCase $case): bool => $case->template->subject_kind === 'none')
             ->loadMissing('initiatedBy.currentEmployment.office.holidays');
 
-        // Only where a step depends on how somebody is leaving can a correction open one, so no
-        // other list pays for this read.
-        $cases->filter(fn (ProcessCase $case): bool => $this->asksHowTheyAreLeaving($case))->loadMissing('corrections');
+        // Only where a step depends on how somebody is leaving can a correction open one, or drop
+        // one on hold that nobody has, so no other list pays for these reads.
+        $cases->filter(fn (ProcessCase $case): bool => $this->asksHowTheyAreLeaving($case))->loadMissing(['corrections', 'holdsPutDown']);
 
         return $this->withManagersToEscalateTo(
             $cases->flatMap(fn (ProcessCase $case) => $this->forOneCase($case))
@@ -195,10 +198,11 @@ final class AvailableSteps
 
             foreach ($group as $step) {
                 $attempt = $live->get($step->sequence);
+                $begunOn = $attempt ?? ($case->relationLoaded('holdsPutDown') ? $case->holdsPutDown->firstWhere('sequence', $step->sequence) : null);
 
                 // A step whose conditions are not met is skipped. It passes the gate and
                 // contributes no waiting time, because nobody ever waited on it.
-                if (! $this->conditionsAreMet($step, $case, $answers, $this->isBegun($attempt))) {
+                if (! $this->conditionsAreMet($step, $case, $answers, $this->isBegun($begunOn))) {
                     continue;
                 }
 
@@ -452,9 +456,10 @@ final class AvailableSteps
 
     /**
      * Whether somebody has picked this step up, put it on hold or answered it. Correcting how the
-     * person is leaving takes no such work away: the step stays with whoever has it, and one
-     * already answered still counts. A link sent and not answered is not begun, and neither is a
-     * step that sent the case back, which is asked for again as the case then stands.
+     * person is leaving takes no such work away: the step stays with whoever has it, one left on
+     * hold by somebody who has gone stays on hold, and one already answered still counts. A link
+     * sent and not answered is not begun, and neither is a step that sent the case back, which is
+     * asked for again as the case then stands.
      */
     private function isBegun(?CaseStep $attempt): bool
     {

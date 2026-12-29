@@ -606,6 +606,9 @@ final class Chasing
             'step.due_at' => $step->dueAt?->setTimezone($to->timezone ?? $step->case->tenant->timezone)->format('j F Y, g:i a') ?? '',
             'step.on_behalf_of' => $away instanceof User ? ", on {$away->name}'s behalf while you are covering for them" : '',
             'step.held_by' => $holders->isEmpty() ? 'nobody yet' : $holders->pluck('name')->join(', ', ' and '),
+            // For the late email. Until somebody picks the step up, everybody told it is late may
+            // answer it, see {@see self::whoItEscalatesTo()}. After that only whoever has it may.
+            'step.you_can_answer' => $step->isPickedUp() ? '' : ' You can answer it yourself.',
         ];
     }
 

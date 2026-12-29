@@ -924,6 +924,16 @@ class ProcessRefused extends RuntimeException
         return new self('Only whoever raised its hiring request or may add people to its department can cancel this onboarding.');
     }
 
+    public static function notAJoiningDateYouMayChange(): self
+    {
+        return new self('Only whoever raised its hiring request or may add people to its department can change its joining date.');
+    }
+
+    public static function theyHaveAnEmployeeRecordAlready(string $about): self
+    {
+        return new self("{$about} already has an employee record, so their joining date can no longer be changed here.");
+    }
+
     /** A start past the request's positions, counting the onboardings started against it and not cancelled (P2). */
     public static function everyPositionIsStarted(int $positions, int $started): self
     {

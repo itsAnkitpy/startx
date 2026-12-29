@@ -2,6 +2,7 @@
 
 use App\Authorization\Permission;
 use App\Authorization\PermissionResolver;
+use App\Authorization\StarterRoles;
 use App\Exceptions\ProcessRefused;
 use App\Filament\Pages\MyQueue;
 use App\Filament\Pages\RaiseARequest;
@@ -255,6 +256,24 @@ it('takes somebody we wrote to about a case they may not open to their queue', f
     $this->actingAs($rohit)->get($itIsOff)->assertRedirect($this->meridian->addressFor('/admin/my-queue'));
 });
 
+it('points whoever a step is waiting on from the case to their queue, and nobody else', function () {
+    TenantContext::run($this->meridian, function () {
+        [$rakesh, $priya] = [whoUsesTheCasesScreen('rakesh'), whoUsesTheCasesScreen('priya')];
+        $exit = theSeededExitOf('deepak');
+        $theCaseAs = fn (User $person) => Livewire::actingAs($person)->test(ViewCase::class, ['record' => $exit->getKey()]);
+
+        // Both are HR head over Shimla, so either may answer it.
+        $theCaseAs($priya)->assertActionVisible('answerInMyQueue');
+        $theCaseAs($rakesh)->assertActionVisible('answerInMyQueue')
+            ->assertActionHasUrl('answerInMyQueue', MyQueue::getUrl());
+
+        (new CaseEngine)->claim($exit, 2, $rakesh);
+
+        $theCaseAs($rakesh)->assertActionVisible('answerInMyQueue');
+        $theCaseAs($priya)->assertActionHidden('answerInMyQueue');
+    });
+});
+
 it('says a step waiting on somebody with no login was sent to them, not picked up by them', function () {
     TenantContext::run($this->meridian, function () {
         $chandni = whoUsesTheCasesScreen('chandni');
@@ -298,7 +317,26 @@ it('narrows the list to one process, and to one state', function () {
             ->filterTable('state', 'running')
             ->assertCanSeeTableRecords($exits)
             ->filterTable('state', 'finished')
-            ->assertCanNotSeeTableRecords($exits);
+            ->assertCanNotSeeTableRecords($exits)
+            // None is cancelled, and "No cases yet" would be untrue with the others there.
+            ->filterTable('state', 'cancelled')
+            ->assertSee('No case matches the filter')
+            ->assertDontSee('No cases yet')
+            ->resetTableFilters()
+            ->searchTable('nobody by this name')
+            ->assertSee('No case matches the filter');
+    });
+});
+
+it('says a company that has run nothing yet has no cases', function () {
+    $nilgiri = Tenant::factory()->create(['name' => 'Nilgiri Tea', 'slug' => 'nilgiri']);
+
+    TenantContext::run($nilgiri, function () {
+        StarterRoles::seed();
+
+        Livewire::actingAs(atNilgiri('Anjali', [Role::AdministratorKey]))->test(ListCases::class)
+            ->assertSee('No cases yet')
+            ->assertDontSee('No case matches the filter');
     });
 });
 

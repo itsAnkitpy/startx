@@ -561,7 +561,7 @@ it('warns whoever turns down an exit that the leaver is emailed the reason, and 
     TenantContext::run($this->meridian, function () {
         $rakesh = atMeridianCalled('rakesh');
         $deepaksExit = ProcessCase::query()->whereRelation('subject', 'first_name', 'Deepak')->sole();
-        $request = ProcessCase::query()->whereRelation('template', 'key', 'hiring_request')->first();
+        $request = ProcessCase::query()->whereRelation('template', 'key', 'hiring_request')->whereNull('closed_at')->first();
 
         // Deepak is sent whatever Rakesh types here, so the box says so.
         Livewire::actingAs($rakesh)->test(MyQueue::class)

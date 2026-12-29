@@ -101,6 +101,7 @@ it('lets Rakesh move Anjali\'s last working day, seeing the new deadline first, 
     });
 
     browseAs(personAt(MeridianSeeder::Slug, 'rakesh'), '/admin/cases/'.$anjalis->getKey())
+        ->click('Change or cancel')
         ->click('Change last working day')
         ->fill('[id$=".last_working_day"]', $later->toDateString())->wait(0.5)
         ->assertSee('Settlement would be due by '.$due->format('j F Y').'.')
@@ -109,6 +110,7 @@ it('lets Rakesh move Anjali\'s last working day, seeing the new deadline first, 
         ->assertSee('Last working day changed')
         ->assertSee('Last working day moved from')
         ->assertSee('The last working day on an exit has changed')
+        ->click('Change or cancel')
         ->click('Withdraw')
         ->fill('[id$=".reason"]', 'Staying after a counter-offer')
         ->click('Withdraw it')

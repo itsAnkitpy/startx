@@ -198,6 +198,7 @@ it('reads a file as Excel saves it on Indian Windows: either encoding, any headi
         aLine(3, ['Joining date' => '2027-01-15']),
         aLine(4, ['Joining date' => '04/15/2027']),
         aLine(5, ['Joining date' => '15-01-27']),
+        aLine(7, ['Joining date' => '15-01-9927']),
     ]))."\r\n,,,,\r\n";
     $ansi = mb_convert_encoding(aFileOf([aLine(6, ['First name' => 'José'])]), 'Windows-1252', 'UTF-8');
 
@@ -209,6 +210,7 @@ it('reads a file as Excel saves it on Indian Windows: either encoding, any headi
             ->assertSet('problems', [
                 5 => ['Joining date "04/15/2027" is not a date written like 15-01-2027.'],
                 6 => ['Joining date "15-01-27" is not a date written like 15-01-2027.'],
+                7 => ['Check the year of "Joining date". It must be from 1900 to '.(now()->year + 50).'.'],
             ]);
 
         uploadedBy(whoMayHire('anjali'), $request, $ansi)->assertNotified('1 onboarding started.');

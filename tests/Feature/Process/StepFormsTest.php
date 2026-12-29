@@ -167,7 +167,7 @@ it('builds the rules for each kind of question out of the client rows', function
             // The date the browser's own date box sends, and nothing looser. Plain `date`
             // accepts "tomorrow", which is one date today and another next week, and
             // these are read off a closed case years later.
-            ->and($rules['cleared_on'])->toBe(['nullable', 'date_format:Y-m-d']);
+            ->and(array_slice($rules['cleared_on'], 0, 3))->toBe(['nullable', 'bail', 'date_format:Y-m-d']);
 
         expect((string) $rules['reason'][2])->toBe('in:"advance"');
     });
@@ -188,6 +188,29 @@ it('never lets a client row become a rule of its own', function () {
 
         expect((new StepForm)->rules($step, [])['notes'])
             ->toBe(['nullable', 'string', 'max:'.StepForm::DefaultTextLength]);
+    });
+});
+
+it('refuses a date whose year was typed wrong, in one plain sentence', function () {
+    $this->travelTo('2026-12-29 10:00');
+
+    TenantContext::run($this->meridian, function () {
+        $step = aStepAsking([['key' => 'cleared_on', 'label' => 'Cleared on', 'type' => FormField::Date]]);
+        $wrongWith = fn (string $date): array => Validator::make(
+            ['cleared_on' => $date], (new StepForm)->rules($step, []), [], (new StepForm)->labels($step),
+        )->errors()->all();
+
+        $checkTheYear = ['Check the year of "Cleared on". It must be from 1900 to 2076.'];
+
+        expect($wrongWith('9926-03-01'))->toBe($checkTheYear)
+            ->and($wrongWith('0026-03-01'))->toBe($checkTheYear)
+            ->and($wrongWith('1899-12-31'))->toBe($checkTheYear)
+            ->and($wrongWith('2077-01-01'))->toBe($checkTheYear)
+            // A date of birth, and a driving licence or a retirement many years from now.
+            ->and($wrongWith('1900-01-01'))->toBe([])
+            ->and($wrongWith('2076-12-31'))->toBe([])
+            // Not a date at all is told only that.
+            ->and($wrongWith('tomorrow'))->toHaveCount(1);
     });
 });
 

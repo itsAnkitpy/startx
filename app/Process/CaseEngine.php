@@ -64,6 +64,8 @@ final class CaseEngine
     /** What an exit's history calls the leaver's sign-in going off after their last day. */
     public const SignInSwitchedOffEvent = 'sign_in_switched_off';
 
+    public const JoiningDateChangedEvent = 'joining_date_changed';
+
     /**
      * Section 56(3) of the Code on Social Security, 2020: gratuity is paid within thirty
      * days of becoming payable. The Code's section 164 repealed the Payment of Gratuity
@@ -129,12 +131,13 @@ final class CaseEngine
      * screen is the one saving the request and its first answer together rather than the
      * engine's own inside it, and drops it if any of that write is undone.
      *
+     * @param  User|array{name: string, email: string}|null  $person  a candidate has no account, only an address
      * @param  array<string, string>  $values
      * @param  SettlementLine|null  $claim  the amount a claim message tells the person leaving of
      */
-    private function tell(ProcessCase $case, string $key, ?User $person, array $values = [], ?int $stepSequence = null, ?SettlementLine $claim = null): void
+    private function tell(ProcessCase $case, string $key, User|array|null $person, array $values = [], ?int $stepSequence = null, ?SettlementLine $claim = null): void
     {
-        if (! $person instanceof User) {
+        if ($person === null) {
             return;
         }
 
@@ -598,6 +601,7 @@ final class CaseEngine
             // for — Chandni rejects Rakesh's clearance *because* the figure is wrong, and
             // she sends it back to have it corrected.
             $attempt->payload = (new StepForm)->answeredAgain($step, (array) $attempt->payload, $payload, $outcome === 'approved');
+            $this->letANewerJoiningDateStand($case, $attempt, $payload);
 
             // What the step ticks is set aside, under each item's lock (module 10 step 6).
             (new Equipment)->setAside($case, $step, (array) $attempt->payload);
@@ -807,6 +811,7 @@ final class CaseEngine
                 // been cleared.
                 (new StepForm)->onlyWhatThisStepAsks($step, $payload, $outcome === 'approved'),
             );
+            $this->letANewerJoiningDateStand($link->case, $attempt, $payload);
             (new Equipment)->setAside($link->case, $step, (array) $attempt->payload);
             $attempt->save();
 
@@ -1014,9 +1019,9 @@ final class CaseEngine
         return DB::transaction(function () use ($case, $sequence, $outcome, $by, $reason, $payload): CaseStep {
             $available = $this->availableStepOrRefuse($case, $sequence);
             $step = $available->step;
-            $attempt = $available->attempt;
+            $attempt = $available->hold();
 
-            if ($attempt === null || $attempt->outcome !== 'held') {
+            if ($attempt === null) {
                 throw ProcessRefused::thatStepIsNotOnHold($step->name, $outcome);
             }
 
@@ -1052,8 +1057,9 @@ final class CaseEngine
                 (new Equipment)->setAside($case, $step, (array) $attempt->payload);
             }
 
-            // Read now, for the message below: whoever held it is still on the row.
-            $heldBy = $attempt->assignee;
+            // For the message below: whoever has it now. One left on hold by somebody whose work
+            // has been handed on is no longer theirs, so nobody is written to about it.
+            $heldBy = $available->attempt?->assignee;
 
             // The reason and whoever gave it go to the history and nowhere else. A step's
             // payload is what its form collected, and a case reads its own answers back
@@ -1061,6 +1067,8 @@ final class CaseEngine
             // there makes it answerable by a condition.
             $attempt->outcome = $outcome;
             $attempt->acted_at = now();
+            // A hold nobody has ends on its own row, in the name of whoever put it there.
+            $attempt->superseded_at = null;
             $attempt->save();
 
             $this->fileTheSettlement($case, $attempt, $step);
@@ -1224,12 +1232,7 @@ final class CaseEngine
                     'case.deadline' => $statutoryDueAt->format('j F Y'),
                     'case.changed_by' => $by->name,
                     'case.reason' => $reason,
-                ], fn (User $reader): array => ['case.steps_due' => $wasOpen
-                    ->filter(fn (AvailableStep $step): bool => $step->dueAt !== null
-                        && ($step->step->sla_from !== ProcessStep::FromOpening || $step->step->waitsForTheDay($case->template->subject_kind)))
-                    ->map(fn (AvailableStep $step): string => " \"{$step->step->name}\" is now due by "
-                        .$step->dueAt->setTimezone($reader->timezone ?? $case->tenant->timezone)->format('j F Y, g:i a').'.')
-                    ->join('')]);
+                ], $this->stepsDueOnADifferentDay($case, $wasOpen));
             }
 
             if ($endedBy !== $before['employment_ended_by']) {
@@ -1239,6 +1242,106 @@ final class CaseEngine
 
             return true;
         });
+    }
+
+    /**
+     * The new day of each open step whose time limit is set against the day that moved, as whole
+     * sentences on the clock of whoever reads them.
+     *
+     * @param  Collection<int, AvailableStep>  $open
+     * @return Closure(User): array<string, string>
+     */
+    private function stepsDueOnADifferentDay(ProcessCase $case, Collection $open): Closure
+    {
+        return fn (User $reader): array => ['case.steps_due' => $open
+            ->filter(fn (AvailableStep $step): bool => $step->dueAt !== null
+                && ($step->step->sla_from !== ProcessStep::FromOpening || $step->step->waitsForTheDay($case->template->subject_kind)))
+            ->map(fn (AvailableStep $step): string => " \"{$step->step->name}\" is now due by "
+                .$step->dueAt->setTimezone($reader->timezone ?? $case->tenant->timezone)->format('j F Y, g:i a').'.')
+            ->join('')];
+    }
+
+    /**
+     * Move the day a candidate joins (module 12, Ankit, 28 December 2026): once an offer is accepted,
+     * no form asks for it again. Until there is an employee, whose record keeps its own.
+     *
+     * Laid over the answers, which stay as they were given {@see ProcessCase::joiningDateMoved()},
+     * so the letters issued from here on, the limits counted from it, and the day the employee may
+     * be created all follow. Letters already issued stay as they are, and the candidate is emailed
+     * the new date (Ankit, 29 December 2026). A day already gone is taken: somebody who started on
+     * Monday is put right on Wednesday.
+     *
+     * @return bool whether anything changed
+     */
+    public function changeJoiningDate(ProcessCase $case, string $joiningDate, User $by, string $reason): bool
+    {
+        if (! (new Onboarding)->mayCancel($by, $case)) {
+            throw ProcessRefused::notAJoiningDateYouMayChange();
+        }
+
+        $reason = trim($reason);
+
+        if ($reason === '') {
+            throw ProcessRefused::needsAReason('Changing a joining date');
+        }
+
+        if (mb_strlen($reason) > self::LongestReason) {
+            throw ProcessRefused::thatReasonIsTooLong(self::LongestReason);
+        }
+
+        return DB::transaction(function () use ($case, $joiningDate, $by, $reason): bool {
+            $this->holdTheCaseStill($case);
+
+            if ($case->state !== ProcessCase::Open) {
+                throw ProcessRefused::thisCaseHasAlreadyEnded($case->state);
+            }
+
+            if ($case->subject !== null) {
+                throw ProcessRefused::theyHaveAnEmployeeRecordAlready($case->subject->name);
+            }
+
+            $was = $case->joiningDate();
+            $day = CarbonImmutable::parse($joiningDate)->startOfDay();
+
+            if ($was?->isSameDay($day)) {
+                return false;
+            }
+
+            $case->joining_date_moved_to = $day;
+            $case->save();
+
+            $this->record($case, self::JoiningDateChangedEvent, $by, [
+                'was' => $was?->toDateString(),
+                'now' => $day->toDateString(),
+                'reason' => $reason,
+            ]);
+
+            $values = [
+                'case.joining_date_was' => $was?->format('j F Y') ?? 'no date',
+                'case.joining_date' => $day->format('j F Y'),
+                'case.changed_by' => $by->name,
+                'case.reason' => $reason,
+            ];
+            $open = $this->reader->for($case);
+
+            $this->tell($case, TemplateCatalogue::JoiningDateMovedSubject, $case->whereToReachThem(), $values);
+            $this->tellEverybodyOnIt($case, $open, $by, TemplateCatalogue::JoiningDateMovedSubject, TemplateCatalogue::JoiningDateMovedWorkingOnIt, $values, $this->stepsDueOnADifferentDay($case, $open));
+
+            return true;
+        });
+    }
+
+    /**
+     * A joining date typed after HR moved it, such as on a revised offer, is the one that stands.
+     * Kept over the answers like HR's own, because an onboarding sent back to its first step is
+     * answered there, beneath an offer that still carries the old one.
+     */
+    private function letANewerJoiningDateStand(ProcessCase $case, CaseStep $attempt, array $typed): void
+    {
+        if ($case->joining_date_moved_to !== null && isset($typed['joining_date'], $attempt->payload['joining_date'])) {
+            $case->joining_date_moved_to = $attempt->payload['joining_date'];
+            $case->save();
+        }
     }
 
     /**

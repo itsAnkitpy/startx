@@ -74,6 +74,14 @@ class TemplateCatalogue
 
     public const CaseWithdrawnWorkingOnIt = 'case_withdrawn_working_on_it';
 
+    /**
+     * HR moved a candidate's joining date (module 12): once for the candidate, whom nobody else
+     * tells (Ankit, 29 December 2026), and once for whoever is working on the onboarding.
+     */
+    public const JoiningDateMovedSubject = 'joining_date_moved_subject';
+
+    public const JoiningDateMovedWorkingOnIt = 'joining_date_moved_working_on_it';
+
     /** Sent to whoever raised the case, who today has to go and look for all three. */
     public const CaseMovedInitiator = 'case_moved_initiator';
 
@@ -326,6 +334,52 @@ class TemplateCatalogue
                     TEXT,
             ],
 
+            self::JoiningDateMovedSubject => [
+                'name' => 'Your joining date has changed',
+                'goes_to' => 'The candidate',
+                'sent_when' => 'Somebody changes their joining date',
+                'bypasses_digest' => true,
+                'tokens' => [
+                    'person.name', 'company.name', 'process.name', 'case.number',
+                    'case.joining_date_was', 'case.joining_date', 'case.changed_by', 'case.reason',
+                ],
+                'subject' => 'Your joining date at {{ company.name }} is now {{ case.joining_date }}',
+                'body' => <<<'TEXT'
+                    Dear {{ person.name }},
+
+                    {{ case.changed_by }} has changed your joining date from {{ case.joining_date_was }} to {{ case.joining_date }}.
+
+                    The reason given was: {{ case.reason }}
+
+                    Any letter we have already sent you stays as it is, so the date on it may be different. If the new date is not what you agreed, speak to {{ case.changed_by }} or to HR.
+
+                    {{ company.name }}
+                    TEXT,
+            ],
+
+            self::JoiningDateMovedWorkingOnIt => [
+                'name' => 'The joining date on an onboarding has changed',
+                'goes_to' => 'Everybody holding an open step on it, and whoever started it',
+                'sent_when' => 'Somebody changes the joining date',
+                'bypasses_digest' => false,
+                // `case.steps_due` as on a changed last working day.
+                'tokens' => [
+                    'person.name', 'case.number', 'case.what_it_is_about', 'case.link',
+                    'case.joining_date_was', 'case.joining_date', 'case.steps_due', 'case.changed_by', 'case.reason',
+                ],
+                'subject' => '{{ case.number }} — joining date is now {{ case.joining_date }}',
+                'body' => <<<'TEXT'
+                    {{ person.name }},
+
+                    {{ case.changed_by }} has changed the joining date on {{ case.number }}, {{ case.what_it_is_about }}, from {{ case.joining_date_was }} to {{ case.joining_date }}.{{ case.steps_due }}
+
+                    The reason given was: {{ case.reason }}
+
+                    Open it here: {{ case.link }}
+
+                    TEXT,
+            ],
+
             self::CaseWithdrawnWorkingOnIt => [
                 'name' => 'A case has been withdrawn',
                 'goes_to' => 'Everybody holding an open step on it, and whoever raised it',
@@ -488,17 +542,19 @@ class TemplateCatalogue
                 'goes_to' => 'Whoever is above the person holding the step',
                 'sent_when' => 'The step passes its own time limit',
                 'bypasses_digest' => true,
+                // `step.you_can_answer` is a whole sentence or nothing: nobody else can answer a
+                // step once somebody has picked it up.
                 'tokens' => [
                     'person.name', 'case.number', 'case.what_it_is_about', 'case.link',
-                    'step.name', 'step.due_at', 'step.held_by',
+                    'step.name', 'step.due_at', 'step.held_by', 'step.you_can_answer',
                 ],
                 'subject' => 'Out of time — {{ step.name }} on {{ case.number }}',
                 'body' => <<<'TEXT'
                     {{ person.name }},
 
-                    {{ step.name }} on {{ case.number }}, {{ case.what_it_is_about }}, was due by {{ step.due_at }} and has not been answered. It is waiting on {{ step.held_by }}.
+                    {{ step.name }} on {{ case.number }}, {{ case.what_it_is_about }}, was due by {{ step.due_at }} and has not been answered. It is waiting on {{ step.held_by }}.{{ step.you_can_answer }}
 
-                    You can answer it yourself from here: {{ case.link }}
+                    Open it here: {{ case.link }}
 
                     TEXT,
             ],

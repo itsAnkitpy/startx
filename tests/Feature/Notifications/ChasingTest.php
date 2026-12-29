@@ -4,6 +4,7 @@ use App\Filament\Resources\Cases\Pages\ViewCase;
 use App\Models\CaseStep;
 use App\Models\Delegation;
 use App\Models\NotificationDelivery;
+use App\Models\NotificationTemplate;
 use App\Models\Office;
 use App\Models\OfficeHoliday;
 use App\Models\ProcessCase;
@@ -129,7 +130,7 @@ it('reminds a clearance nobody has opened, twice, then tells whoever is above it
         // At the deadline it goes above them, to the HR director the step escalates to.
         $this->travelTo(onMeridiansClock('2026-11-18 09:00'));
         chaseLateSteps();
-        expect(lastChaseTo('chandni@meridian.test'))->toContain('It is waiting on Rakesh Menon and Priya Nair.');
+        expect(lastChaseTo('chandni@meridian.test'))->toContain('It is waiting on Rakesh Menon and Priya Nair. You can answer it yourself.');
         expect(chasesThatLeft($exit))->toBe(["chandni@meridian.test — Out of time — HR clearance on {$number}"]);
 
         $this->travelTo(onMeridiansClock('2026-11-18 15:00'));
@@ -141,6 +142,39 @@ it('reminds a clearance nobody has opened, twice, then tells whoever is above it
                 ->where('template_key', '!=', TemplateCatalogue::StepAvailableHolder)->count())->toBe(5);
     });
 });
+
+it('never tells anybody they can answer a late step that somebody has picked up', function () {
+    TenantContext::run($this->meridian, function () {
+        $exit = meridianExitOf('deepak');
+
+        // Rohit is above Priya and holds nothing that would let him answer it.
+        meridianColleague('priya')->currentEmployment->update(['reports_to_id' => meridianColleague('rohit')->getKey()]);
+        (new CaseEngine)->claim($exit, 2, meridianColleague('priya'));
+
+        $this->travelTo(onMeridiansClock('2026-11-18 09:00'));
+        chaseLateSteps();
+
+        // Chandni, whom it goes to when late, could have answered it until Priya picked it up.
+        foreach (['rohit', 'chandni'] as $told) {
+            expect(lastChaseTo($told.'@meridian.test'))->toContain('It is waiting on Priya Nair.')
+                ->toContain('Open it here: ')
+                ->not->toContain('You can answer it yourself');
+        }
+    });
+});
+
+it('gives existing companies the new late email, and leaves alone one a company has worded itself', function (bool $reworded) {
+    TenantContext::run($this->meridian, function () use ($reworded) {
+        $email = NotificationTemplate::query()->where('key', TemplateCatalogue::StepEscalationManager);
+        (clone $email)->toBase()->update(['body' => 'You can answer it yourself from here: {{ case.link }}', 'reworded' => $reworded]);
+
+        $migration = require database_path('migrations/2026_12_29_180000_keep_a_moved_joining_day_and_reword_the_late_email.php');
+        $migration->down();
+        $migration->up();
+
+        expect(str_contains($email->sole()->body, '{{ step.you_can_answer }}'))->toBe(! $reworded);
+    });
+})->with(['still in our words' => false, 'reworded' => true]);
 
 it('measures a step from when it became available, not from when the case opened', function () {
     TenantContext::run($this->meridian, function () {

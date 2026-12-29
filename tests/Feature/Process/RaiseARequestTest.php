@@ -503,6 +503,10 @@ it('raises your own exit as a resignation, and keeps its page from you', functio
             ->assertDontSee('How their employment is ending')
             // Reaching past the screen to say otherwise changes nothing.
             ->set('employmentEndedBy', 'disablement')
+            ->set('lastWorkingDay', '9926-03-01')
+            ->call('raise')
+            ->assertHasErrors(['lastWorkingDay'])
+            ->assertSee('Check the year of "last working day". It must be from 1900 to '.(now()->year + 50).'.')
             ->set('lastWorkingDay', $lastDay)
             ->call('raise')
             ->assertHasNoErrors()

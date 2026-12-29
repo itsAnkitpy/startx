@@ -486,7 +486,7 @@ class RaiseARequest extends Page
 
         $this->validate([
             'leaverId' => ['required', Rule::in(array_keys($this->leavers()))],
-            'lastWorkingDay' => ['required', 'date_format:Y-m-d'],
+            'lastWorkingDay' => ['bail', 'required', 'date_format:Y-m-d', StepForm::aYearNotMistyped()],
             'employmentEndedBy' => $theirOwn ? ['nullable'] : ['required', Rule::in(array_keys(ProcessCase::WaysEmploymentEnds))],
             'personalEmail' => [$theirOwn ? 'required' : 'nullable', 'email', 'max:255'],
         ], [

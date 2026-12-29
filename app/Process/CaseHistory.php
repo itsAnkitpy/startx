@@ -101,7 +101,8 @@ class CaseHistory
      */
     public function stepByStep(ProcessCase $case): array
     {
-        $done = $case->liveSteps->keyBy('sequence');
+        // A hold nobody has is still on hold, so its row stands for the step.
+        $done = $case->liveSteps->concat($case->holdsPutDown)->keyBy('sequence');
         $running = $case->state === ProcessCase::Open;
 
         // Which of its steps are somebody's turn right now. A step is not waiting merely
@@ -174,7 +175,8 @@ class CaseHistory
      * A step nobody has opened gets the people it is waiting on instead of the page's
      * "Waiting on somebody to answer it", because who is holding the exit up is the question
      * the "Exits by deadline" tab exists to answer. They are the people its Chase reaches.
-     * A held step keeps the page's line, which carries who held it and why.
+     * A held step keeps the page's line, which carries who held it and why, and one nobody
+     * has any more says who can end it now as well.
      *
      * ponytail: worked out a case at a time, a few reads per waiting step, on a page of
      * open exits. Read the page's cases together through AvailableSteps::forAll() the day
@@ -191,18 +193,19 @@ class CaseHistory
 
         return $this->waitingNow($case)
             ->map(function (AvailableStep $waiting) use ($said, $chasing, $link, $resolver, $case): string {
-                $nobodyOpenedIt = $waiting->attempt === null && ! $link->waitsToBeFilledIn($case, $waiting->step);
+                $nobodyHasIt = $waiting->attempt === null && ! $link->waitsToBeFilledIn($case, $waiting->step);
                 // The leaver's own step names the leaver, as Chase does, whose link was never sent.
                 $names = match (true) {
-                    ! $nobodyOpenedIt => collect(),
+                    ! $nobodyHasIt => collect(),
                     $resolver->isForSomebodyWithNoAccount($waiting->step) => collect([$case->personName()])->filter(),
                     default => $chasing->holdersToday($waiting)->pluck('name'),
                 };
 
+                $waitingOn = $names->isEmpty() ? '' : ' Waiting on '.$names->join(', ', ' and ').'.';
+
                 return $waiting->step->name.': '.match (true) {
-                    ! $nobodyOpenedIt => $said[$waiting->step->sequence],
-                    $names->isEmpty() => 'Not opened yet.'.$this->whenItIsDue($case, $waiting->step),
-                    default => 'Not opened yet. Waiting on '.$names->join(', ', ' and ').'.'.$this->whenItIsDue($case, $waiting->step),
+                    ! $nobodyHasIt || $waiting->isOnHold() => $said[$waiting->step->sequence].$waitingOn,
+                    default => 'Not opened yet.'.$waitingOn.$this->whenItIsDue($case, $waiting->step),
                 };
             })
             ->values()
@@ -384,7 +387,7 @@ class CaseHistory
     public function changesSinceItOpened(ProcessCase $case): array
     {
         return $case->events
-            ->whereIn('type', ['case_amended', 'case_cancelled', CaseEngine::SignInSwitchedOffEvent, NewEmployee::CreatedEvent])
+            ->whereIn('type', ['case_amended', 'case_cancelled', CaseEngine::JoiningDateChangedEvent, CaseEngine::SignInSwitchedOffEvent, NewEmployee::CreatedEvent])
             ->map(function (CaseEvent $event) use ($case): string {
                 $said = (array) $event->payload;
 
@@ -421,6 +424,11 @@ class CaseHistory
                 }
 
                 $date = fn (?string $day): string => $day === null ? 'no date' : CarbonImmutable::parse($day)->format('j F Y');
+
+                if ($event->type === CaseEngine::JoiningDateChangedEvent) {
+                    return 'Joining date changed from '.$date($said['was']).' to '.$date($said['now']).$byAndWhen.$why;
+                }
+
                 $ending = fn (?string $way): string => ProcessCase::WaysEmploymentEnds[$way] ?? 'not recorded';
                 $from = (array) ($said['counted_from'] ?? []);
                 $endedBy = (array) ($said['employment_ended_by'] ?? []);

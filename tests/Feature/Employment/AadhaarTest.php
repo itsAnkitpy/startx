@@ -184,6 +184,8 @@ it('holds every Aadhaar fact in one table, and nothing Aadhaar-shaped anywhere e
         // to hide a number in.
         $priya = User::factory()->named('Priya Nair')->create([
             'personal_phone' => '+91 98765 43210',
+            // A scrambled password whose digits, by chance, read as an Aadhaar number.
+            'password' => '$2y$04$fUQRPdpPbcEgip4NoM52h.XN72t8Vj34hgqFVvkAf4YmTky/ITIbS',
         ]);
         EmploymentRecord::factory()->forPerson($priya)->create(['change_reason' => 'joined']);
         EmployeeStatutoryId::create(['user_id' => $priya->getKey(), 'type' => 'pan', 'value' => 'ABCPN1234F']);
@@ -200,10 +202,16 @@ it('holds every Aadhaar fact in one table, and nothing Aadhaar-shaped anywhere e
         $verification->delete();
 
         // Deleting that one row is the whole erasure. Scan every text column in the
-        // database for anything with the shape of an Aadhaar number.
+        // database for anything with the shape of an Aadhaar number, except the two filled in
+        // here that hold scrambled text. Named, so a new column is scanned unless added here.
+        $scrambled = ['users.password', 'employee_statutory_ids.value'];
         $shaped = [];
 
         foreach (textColumns() as $column) {
+            if (in_array("{$column->table_name}.{$column->column_name}", $scrambled, true)) {
+                continue;
+            }
+
             $values = DB::table($column->table_name)->pluck($column->column_name)->filter()->all();
 
             foreach ($values as $value) {

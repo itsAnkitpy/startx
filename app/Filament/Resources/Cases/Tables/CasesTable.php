@@ -51,6 +51,7 @@ class CasesTable
         $history = new CaseHistory;
 
         $onTheDeadlinesTab = fn (HasTable $livewire): bool => ($livewire->activeTab ?? null) === ListCases::ExitsByDeadline;
+        $isNarrowed = fn (HasTable $livewire): bool => $livewire->getTable()->getFilterIndicators() !== [];
 
         return $table
             ->recordTitle(fn (ProcessCase $record): string => '#'.$record->number)
@@ -207,8 +208,18 @@ class CasesTable
                         ? $query->whereHas('template', fn (Builder $version) => $version->where('key', $data['value']))
                         : $query),
             ])
-            ->emptyStateHeading('No cases yet')
-            ->emptyStateDescription('A case appears here as soon as one starts that you can see, including anything you raise yourself.')
+            // Three different empty lists, and only one of them means nothing has started. Read from
+            // the marks above the list, as the queue does, so the search box counts too.
+            ->emptyStateHeading(fn (HasTable $livewire): string => match (true) {
+                $isNarrowed($livewire) => 'No case matches the filter',
+                $onTheDeadlinesTab($livewire) => 'No open exits',
+                default => 'No cases yet',
+            })
+            ->emptyStateDescription(fn (HasTable $livewire): string => match (true) {
+                $isNarrowed($livewire) => 'Clear the filter or the search to see every one again.',
+                $onTheDeadlinesTab($livewire) => 'An exit appears here as soon as one starts that you can see, and leaves when it finishes or is withdrawn.',
+                default => 'A case appears here as soon as one starts that you can see, including anything you raise yourself.',
+            })
             ->recordActions([
                 ViewAction::make()->label('Open'),
                 CaseResource::chase()->hidden(fn (HasTable $livewire): bool => ! $onTheDeadlinesTab($livewire)),

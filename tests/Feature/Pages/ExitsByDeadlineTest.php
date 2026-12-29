@@ -111,6 +111,19 @@ it('leaves finished and cancelled exits, and every case that is not an exit, off
     });
 });
 
+it('says there are no open exits, not that there are no cases, when every exit has ended', function () {
+    TenantContext::run($this->meridian, function () {
+        ProcessCase::query()->whereNotNull('statutory_due_at')->update(['closed_at' => now()]);
+
+        Livewire::actingAs(atTheDeadlineTab('chandni'))->test(ListCases::class)
+            ->set('activeTab', ListCases::ExitsByDeadline)
+            ->assertSee('No open exits')
+            ->assertDontSee('No cases yet')
+            ->searchTable('nobody by this name')
+            ->assertSee('No case matches the filter');
+    });
+});
+
 it('counts the missed exits on the tab, over only the exits this person may see', function () {
     TenantContext::run($this->meridian, function () {
         // Anjali's is at Shimla and Rohit's at Pune. Rakesh is HR head over Shimla alone.

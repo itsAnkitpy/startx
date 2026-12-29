@@ -34,6 +34,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
+use Livewire\Attributes\Locked;
 use UnitEnum;
 
 /**
@@ -106,6 +107,14 @@ class MyQueue extends Page implements HasTable
     public array $sendBackTo = [];
 
     /**
+     * The joining date HR had moved each onboarding to as its boxes were filled, as `[case id] => date`.
+     *
+     * @var array<int, string|null>
+     */
+    #[Locked]
+    public array $joiningDatesSeen = [];
+
+    /**
      * The one card asking for a reason right now, as `case id:step position:outcome`.
      *
      * Null while nothing is being asked. Only one at a time: the page shows several steps
@@ -171,6 +180,8 @@ class MyQueue extends Page implements HasTable
             ->get(['id', 'case_id', 'sequence', 'assignee_id', 'outcome', 'payload']);
 
         foreach ($queue as $waiting) {
+            $this->joiningDatesSeen[$waiting->case->getKey()] = $waiting->case->joiningDateMoved()['joining_date'] ?? null;
+
             $row = $rows->first(fn (CaseStep $row): bool => (int) $row->case_id === (int) $waiting->case->getKey()
                 && (int) $row->sequence === (int) $waiting->step->sequence
                 && (array) $row->payload !== []);
@@ -184,6 +195,9 @@ class MyQueue extends Page implements HasTable
             if ($given === []) {
                 continue;
             }
+
+            // An offer the candidate declined comes back with the date HR has moved them to since.
+            $given = [...$given, ...array_intersect_key($waiting->case->joiningDateMoved(), $given)];
 
             $this->answers[$waiting->case->getKey()][$waiting->step->sequence] = $this->toFillBack($waiting->step, $given);
         }
@@ -673,6 +687,10 @@ class MyQueue extends Page implements HasTable
                 "answers.{$caseId}.{$sequence}",
                 $outcome === 'approved',
             );
+
+            if ($this->theJoiningDateMovedSince($waiting)) {
+                return;
+            }
         }
 
         // The engine refuses these without a reason as well, and its refusal is the one
@@ -738,7 +756,7 @@ class MyQueue extends Page implements HasTable
         // not one this step offers — and clearing the boxes underneath it would make them
         // type the whole clearance again to read the same refusal.
         if ($recorded) {
-            unset($this->answers[$caseId][$sequence], $this->reasons[$caseId][$sequence], $this->sendBackTo[$caseId][$sequence]);
+            unset($this->answers[$caseId][$sequence], $this->reasons[$caseId][$sequence], $this->sendBackTo[$caseId][$sequence], $this->joiningDatesSeen[$caseId]);
             $this->asking = null;
 
             // A hold keeps the step on this card, so what it now carries goes back in the
@@ -752,6 +770,31 @@ class MyQueue extends Page implements HasTable
                     ->first()?->payload);
             }
         }
+    }
+
+    /**
+     * Whether HR has moved this onboarding's joining date since the page filled its boxes, with
+     * another still in this one, which would go out on an offer and undo the move. Said once, with
+     * the new date put in the box, so that whatever is pressed next is meant.
+     */
+    private function theJoiningDateMovedSince(AvailableStep $waiting): bool
+    {
+        $caseId = (int) $waiting->case->getKey();
+        $typed = $this->typedInto($waiting)['joining_date'] ?? null;
+        $moved = $waiting->case->joining_date_moved_to;
+
+        if ($typed === null || $moved === null || $moved->toDateString() === $typed
+            || ! array_key_exists($caseId, $this->joiningDatesSeen)
+            || $this->joiningDatesSeen[$caseId] === $moved->toDateString()) {
+            return false;
+        }
+
+        $this->joiningDatesSeen[$caseId] = $moved->toDateString();
+        $this->answers[$caseId][$waiting->step->sequence]['joining_date'] = $moved->toDateString();
+        $this->addError("answers.{$caseId}.{$waiting->step->sequence}.joining_date", 'The joining date was changed to '
+            .$moved->format('j F Y').' after you opened this page, so that is now in the box. Check it, then press again.');
+
+        return true;
     }
 
     /**

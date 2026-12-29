@@ -26,6 +26,7 @@ use App\Process\StepForm;
 use App\Process\StepLink;
 use Carbon\CarbonImmutable;
 use Carbon\Exceptions\InvalidFormatException;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\DatePicker;
@@ -53,8 +54,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * download their settlement for payroll (module 11). On an approved hiring
  * request, start an onboarding from it. For somebody with no email, open their own page or
  * their documents to go through with them at the desk, or send either on WhatsApp (module 10.2).
- * On any case, download its history as a PDF (module 13), and send again a post to another tool
- * that could not be sent (module 11).
+ * On any case, go to the queue where a step of it waits on you, download its history as a PDF
+ * (module 13), and send again a post to another tool that could not be sent (module 11).
  */
 class ViewCase extends ViewRecord
 {
@@ -117,6 +118,7 @@ class ViewCase extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            $this->answerInMyQueue(),
             $this->startOnboarding(),
             CaseResource::chase(),
             $this->fillInWithThem(),
@@ -132,9 +134,18 @@ class ViewCase extends ViewRecord
                 ->button(),
             $this->sendAFreshLink(),
             $this->issueADocument(),
-            $this->changeLastWorkingDay(),
-            $this->withdraw(),
-            $this->cancelOnboarding(),
+            // One button for the date and for stopping it, so the title keeps its room.
+            ActionGroup::make([
+                $this->changeLastWorkingDay(),
+                $this->withdraw(),
+                $this->changeJoiningDate(),
+                $this->cancelOnboarding(),
+            ])
+                ->label('Change or cancel')
+                ->icon('heroicon-o-pencil-square')
+                ->color('gray')
+                ->dropdownWidth(Width::ExtraSmall)
+                ->button(),
             $this->overrideAHold(),
             $this->handOverTheirWork(),
             $this->sendThePostsAgain(),
@@ -149,6 +160,20 @@ class ViewCase extends ViewRecord
                 ->dropdownWidth(Width::ExtraSmall)
                 ->button(),
         ];
+    }
+
+    /**
+     * To their queue, for somebody a step of this case is waiting on. An email opens this page for
+     * whoever may read the case, and nothing is answered here.
+     */
+    private function answerInMyQueue(): Action
+    {
+        return Action::make('answerInMyQueue')
+            ->label('Answer in my queue')
+            ->icon('heroicon-o-inbox-stack')
+            ->visible(fn (): bool => auth()->user() instanceof User
+                && (new AvailableSteps)->waitingOn(auth()->user(), only: $this->theCase())->isNotEmpty())
+            ->url(MyQueue::getUrl());
     }
 
     /**
@@ -310,7 +335,7 @@ class ViewCase extends ViewRecord
             ->color('warning')
             ->visible(fn (): bool => $this->holdsThatCanBeOverridden() !== [])
             ->modalHeading(fn (): string => 'Override a hold on '.$this->leaver()?->name.'\'s exit')
-            ->modalDescription('The clearance closes without saying the department agreed, so the exit can go on. Their hold, your name and your reason stay on the record, anything they recorded such as an amount to recover stays on it, and whoever was holding it is emailed.')
+            ->modalDescription('The clearance closes without saying the department agreed, so the exit can go on. Their hold, your name and your reason stay on the record, anything they recorded such as an amount to recover stays on it, and whoever still has it is emailed.')
             ->modalSubmitActionLabel('Override it')
             ->schema([
                 Select::make('sequence')
@@ -325,7 +350,7 @@ class ViewCase extends ViewRecord
 
                 Textarea::make('reason')
                     ->label('Why you are overriding it')
-                    ->helperText('Whoever was holding it is emailed this reason.')
+                    ->helperText('Whoever still has it is emailed this reason.')
                     ->required()
                     ->maxLength(255)
                     ->rows(2)
@@ -356,7 +381,10 @@ class ViewCase extends ViewRecord
                 Notification::make()
                     ->success()
                     ->title('Hold overridden')
-                    ->body($overridden->assignee?->name.' has been emailed.')
+                    // Brought back to be ended, where whoever put it on hold had handed their work on.
+                    ->body($overridden->assignee?->name.($overridden->wasChanged('superseded_at')
+                        ? ' no longer had it, so they were not emailed.'
+                        : ' has been emailed.'))
                     ->send();
             });
     }
@@ -381,10 +409,11 @@ class ViewCase extends ViewRecord
         // Not remembered for the request, unlike the chase list: the override itself and the
         // redraw after it are one request, and a remembered list would keep the button there.
         return (new AvailableSteps)->for($case)
-            ->filter(fn (AvailableStep $waiting): bool => $waiting->attempt?->outcome === 'held'
-                && (int) $waiting->attempt->assignee_id !== (int) $person->getKey())
+            ->filter(fn (AvailableStep $waiting): bool => $waiting->isOnHold()
+                && (int) $waiting->hold()->assignee_id !== (int) $person->getKey())
             ->mapWithKeys(fn (AvailableStep $waiting): array => [
-                (int) $waiting->step->sequence => $waiting->step->name.' — held by '.$waiting->attempt->assignee?->name,
+                (int) $waiting->step->sequence => $waiting->step->name
+                    .($waiting->attempt === null ? ' — left on hold by ' : ' — held by ').$waiting->hold()->assignee?->name,
             ])
             ->all();
     }
@@ -415,6 +444,7 @@ class ViewCase extends ViewRecord
                 DatePicker::make('last_working_day')
                     ->label('Last working day')
                     ->required()
+                    ->rule(fn (): Closure => StepForm::aYearNotMistyped())
                     ->live()
                     ->validationMessages([
                         'required' => 'Give their last working day.',
@@ -548,6 +578,97 @@ class ViewCase extends ViewRecord
                     ->success()
                     ->title('Exit withdrawn')
                     ->body('Everybody working on it has been emailed.')
+                    ->send();
+            });
+    }
+
+    /**
+     * Move the day a candidate joins (module 12), for whoever may start an onboarding from its
+     * hiring request, until there is an employee, whose record keeps its own joining date.
+     *
+     * The candidate is emailed the new date, or HR is told to tell them where there is no email.
+     * Letters they already have stay as they are, and the dialog names them. The engine asks who
+     * may again on the press.
+     */
+    private function changeJoiningDate(): Action
+    {
+        return Action::make('changeJoiningDate')
+            ->label('Change joining date')
+            ->icon('heroicon-o-calendar-days')
+            ->color('gray')
+            ->visible(fn (): bool => $this->theCase()->state === ProcessCase::Open
+                && $this->theCase()->subject === null
+                && (new Onboarding)->mayCancel(auth()->user(), $this->theCase()))
+            ->modalHeading(fn (): string => 'Change '.$this->theCase()->personName().'\'s joining date')
+            ->modalDescription(function (): string {
+                $theirLetters = $this->theCase()->issuedDocuments->unique('kind')
+                    ->map(fn (IssuedDocument $letter): string => strtolower($letter->name()));
+
+                return 'A time limit counted from the joining date moves with it, and everybody working on the onboarding is emailed. '
+                    .($this->theCase()->whereToReachThem() === null
+                        ? 'The candidate has no personal email, so tell them the new date yourself.'
+                        : 'The candidate is emailed the new date too.')
+                    .($theirLetters->isEmpty() ? '' : ' The '.$theirLetters->join(', ', ' and ').' they already have '
+                        .($theirLetters->count() === 1 ? 'stays as it is, so check the date on it.' : 'stay as they are, so check the date on them.'));
+            })
+            ->modalSubmitActionLabel('Save the change')
+            ->fillForm(fn (): array => ['joining_date' => $this->theCase()->joiningDate()?->toDateString()])
+            ->schema([
+                DatePicker::make('joining_date')
+                    ->label('Joining date')
+                    ->helperText('They can be created as an employee from this day, or straight away if it has passed.')
+                    ->required()
+                    ->rule(fn (): Closure => StepForm::aYearNotMistyped())
+                    ->validationMessages([
+                        'required' => 'Give their joining date.',
+                    ]),
+
+                Textarea::make('reason')
+                    ->label('Why it is changing')
+                    ->helperText(fn (): string => 'Everybody emailed about it reads this reason'
+                        .($this->theCase()->whereToReachThem() === null ? '.' : ', the candidate included.'))
+                    ->required()
+                    ->maxLength(255)
+                    ->rows(2)
+                    ->validationMessages([
+                        'required' => 'Say why it is changing.',
+                    ]),
+            ])
+            ->action(function (array $data, Action $action): void {
+                $case = $this->theCase();
+
+                try {
+                    $changed = (new CaseEngine)->changeJoiningDate($case, (string) $data['joining_date'], auth()->user(), (string) $data['reason']);
+                } catch (ProcessRefused $refused) {
+                    Notification::make()
+                        ->danger()
+                        ->title('The joining date was not changed')
+                        ->body($refused->getMessage())
+                        ->send();
+
+                    $action->halt();
+
+                    return;
+                }
+
+                $case->refresh();
+
+                if (! $changed) {
+                    Notification::make()
+                        ->info()
+                        ->title('Nothing changed')
+                        ->body('That is already their joining date.')
+                        ->send();
+
+                    return;
+                }
+
+                Notification::make()
+                    ->success()
+                    ->title('Joining date changed')
+                    ->body($case->whereToReachThem() === null
+                        ? 'Everybody working on it has been emailed. '.$case->personName().' has no personal email, so tell them the new date yourself.'
+                        : 'Everybody working on it and '.$case->personName().' have been emailed.')
                     ->send();
             });
     }

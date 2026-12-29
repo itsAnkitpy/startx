@@ -205,9 +205,12 @@ it('leaves a step with whoever has picked it up or put it on hold, and keeps one
 
         match ($begun) {
             'picked up' => (new CaseEngine)->claim($case->fresh(), 2, $imran),
-            'on hold' => answeredAt($case, 2, 'Imran', 'held', 'Waiting on the trust'),
+            'on hold', 'on hold with nobody' => answeredAt($case, 2, 'Imran', 'held', 'Waiting on the trust'),
             'done' => answeredAt($case, 2, 'Imran'),
         };
+
+        // As a handover leaves a hold whoever takes on the work may not answer.
+        $begun === 'on hold with nobody' && $case->liveSteps()->where('sequence', 2)->update(['superseded_at' => now()]);
 
         correctedTo($case, 'resignation');
 
@@ -221,7 +224,7 @@ it('leaves a step with whoever has picked it up or put it on hold, and keeps one
             // Asked for again, it would open for nobody.
             ->and((new CaseEngine)->whereItCanGoBackTo((new AvailableSteps)->for($case->fresh())->sole())->pluck('name')->all())->toBe(['HR clearance']);
     });
-})->with(['picked up', 'on hold', 'done']);
+})->with(['picked up', 'on hold', 'on hold with nobody', 'done']);
 
 it('takes back a link nobody has answered once its step is not needed, and sends a new one if it is again', function () {
     TenantContext::run($this->company, function () {

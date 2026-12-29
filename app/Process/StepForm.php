@@ -661,7 +661,7 @@ class StepForm
             // The date the browser's own date box sends, and nothing looser. `date` on
             // its own accepts "tomorrow", which is a date today and a different one next
             // week — and these are read off a closed case years later.
-            FormField::Date => ['date_format:Y-m-d'],
+            FormField::Date => ['bail', 'date_format:Y-m-d', self::aYearNotMistyped()],
             FormField::Select => ['string', Rule::in($field->choices())],
             FormField::Multiselect, FormField::Equipment => ['array'],
             FormField::Boolean => ['boolean'],
@@ -678,6 +678,23 @@ class StepForm
                 'max:'.self::DocumentKilobytes,
                 'mimes:'.implode(',', self::DocumentTypes),
             ],
+        };
+    }
+
+    /**
+     * Refuses a year no answer means, such as 9926 for 2026, which a browser's date box lets
+     * through. Wide on purpose: a question may ask for a date of birth, when a driving licence
+     * runs out, or when somebody retires. The last working day and the joining day are typed
+     * outside a step's form too, and use it there.
+     */
+    public static function aYearNotMistyped(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            $latest = now()->year + 50;
+
+            if ((int) $value < 1900 || (int) $value > $latest) {
+                $fail("Check the year of \":attribute\". It must be from 1900 to {$latest}.");
+            }
         };
     }
 

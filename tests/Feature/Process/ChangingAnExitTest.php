@@ -312,6 +312,20 @@ it('moves the last working day from the exit page, shows the new deadline first,
     });
 });
 
+it('refuses a last working day whose year was typed wrong', function () {
+    TenantContext::run($this->meridian, function () {
+        $deepaks = theRunningExitOf(whoChangesExits('deepak'));
+
+        foreach (['9926-03-01', '0026-03-01'] as $mistyped) {
+            Livewire::actingAs(whoChangesExits('chandni'))->test(ViewCase::class, ['record' => $deepaks->getKey()])
+                ->callAction('changeLastWorkingDay', ['last_working_day' => $mistyped, 'reason' => 'Notice extended'])
+                ->assertHasActionErrors(['last_working_day' => 'Check the year of "last working day". It must be from 1900 to '.(now()->year + 50).'.']);
+        }
+
+        expect($deepaks->fresh()->statutory_from->toDateString())->toBe($deepaks->statutory_from->toDateString());
+    });
+});
+
 it('says plainly when the new date gives a deadline that has already passed, and saves it', function () {
     TenantContext::run($this->meridian, function () {
         $deepaks = theRunningExitOf(whoChangesExits('deepak'));

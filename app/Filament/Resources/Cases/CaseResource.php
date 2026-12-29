@@ -127,6 +127,7 @@ class CaseResource extends Resource
             'subjectEmploymentRecord',
             'template.steps',
             'liveSteps.assignee',
+            'holdsPutDown.assignee',
             'events.actor',
         ]);
 
