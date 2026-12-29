@@ -221,9 +221,13 @@ final class Chasing
 
             $facts = $this->aboutTheStep($step, $person, $holders);
 
-            // A whole sentence or nothing, because a hiring request is about nobody and its
-            // steps have no due date: "It is due by ." is what Priya would otherwise read.
-            $facts['step.due_by'] = $facts['step.due_at'] === '' ? '' : " It is due by {$facts['step.due_at']}.";
+            // A whole sentence or nothing, because a step may have no due date: "It is due by ."
+            // is what Priya would otherwise read. One set against a day already gone is late.
+            $facts['step.due_by'] = match (true) {
+                $facts['step.due_at'] === '' => '',
+                $step->escalationOwed => " It was due by {$facts['step.due_at']}, so it is already late.",
+                default => " It is due by {$facts['step.due_at']}.",
+            };
             $facts['step.came_back'] = $cameBack;
 
             $this->sender->send($step->case, TemplateCatalogue::StepAvailableHolder, $person, $facts, $step->step->sequence);
@@ -361,7 +365,9 @@ final class Chasing
             ->filter(fn (AvailableStep $step) => $step->dueAt !== null)
             ->map(function (AvailableStep $step): ?array {
                 if ($step->escalationOwed) {
-                    return [$step, TemplateCatalogue::StepEscalationManager, $step->dueAt, $this->whoItEscalatesTo($step), $this->holdersToday($step)];
+                    // Late from its day, or from when it opened if its day had already gone, so one
+                    // sent back after that day is told of again.
+                    return [$step, TemplateCatalogue::StepEscalationManager, $step->dueAt->max($step->availableSince), $this->whoItEscalatesTo($step), $this->holdersToday($step)];
                 }
 
                 if ($step->lastNudgeDueAt === null) {
@@ -420,7 +426,9 @@ final class Chasing
      * the manager of whoever picked it up.
      *
      * Not the people already holding it — they have had their reminders, and the rule
-     * widens the step rather than handing it over. Never the person the case is about.
+     * widens the step rather than handing it over. Never the person the case is about. Whoever
+     * started it is told where they manage who has it, though they may not answer it: often
+     * nobody else is above.
      *
      * @return Collection<int, User>
      */

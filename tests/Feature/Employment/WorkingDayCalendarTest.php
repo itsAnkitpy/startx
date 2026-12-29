@@ -251,3 +251,33 @@ it('walks past a run of holidays rather than stopping at the first working day i
             ->toBe('2026-08-21');
     });
 });
+
+it('counts working days back from a date, past the weekend and a holiday', function () {
+    TenantContext::run($this->meridian, function () {
+        $shimla = Office::factory()->named('Shimla')->create();
+        OfficeHoliday::factory()->at($shimla)->on('2026-08-13', 'A Shimla holiday')->create();
+
+        // Back from Monday the 17th: Friday is one, the Thursday is closed, so Wednesday is two.
+        expect($shimla->subtractWorkingDays(new DateTimeImmutable('2026-08-17'), 1)->toDateString())->toBe('2026-08-14')
+            ->and($shimla->subtractWorkingDays(new DateTimeImmutable('2026-08-17'), 2)->toDateString())->toBe('2026-08-12')
+            // From a day the office is closed, as from any other.
+            ->and($shimla->subtractWorkingDays(new DateTimeImmutable('2026-08-16'), 1)->toDateString())->toBe('2026-08-14')
+            ->and(fn () => $shimla->subtractWorkingDays(new DateTimeImmutable('2026-08-17'), 0))
+            ->toThrow(InvalidArgumentException::class, 'at least one working day');
+    });
+});
+
+it('measures the working time between two moments as the hours it would take to get there', function () {
+    TenantContext::run($this->meridian, function () {
+        $shimla = Office::factory()->named('Shimla')->create();
+        OfficeHoliday::factory()->at($shimla)->on('2026-08-17', 'A Shimla holiday')->create();
+        $friday = new DateTimeImmutable('2026-08-14 21:00:00');
+
+        // Three hours of Friday and five of Tuesday, with the weekend and the holiday between.
+        expect($shimla->workingHoursBetween($friday, new DateTimeImmutable('2026-08-18 05:00:00')))->toBe(8.0)
+            ->and($shimla->addWorkingHours($friday, 8)->toDateTimeString())->toBe('2026-08-18 05:00:00')
+            // Nothing at all inside a weekend, or backwards.
+            ->and($shimla->workingHoursBetween(new DateTimeImmutable('2026-08-15 09:00:00'), new DateTimeImmutable('2026-08-16 23:00:00')))->toBe(0.0)
+            ->and($shimla->workingHoursBetween($friday, new DateTimeImmutable('2026-08-13 09:00:00')))->toBe(0.0);
+    });
+});

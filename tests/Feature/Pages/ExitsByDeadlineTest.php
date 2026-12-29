@@ -142,9 +142,9 @@ it('says what an exit waits on: a held clearance with why, and a clearance nobod
         Livewire::actingAs($chandni)->test(ListCases::class)
             ->set('activeTab', ListCases::ExitsByDeadline)
             ->assertTableColumnStateSet('waiting_on', [
-                'HR clearance: Not opened yet. Waiting on Rakesh Menon and Priya Nair.',
-                'Finance clearance: Put on hold by Chandni Verma on 20 November 2026. Why: The imprest card has not come back.',
-                'Leaver confirms the handover: Sent to Deepak Iyer to answer through a link. Not answered yet.',
+                'HR clearance: Not opened yet. Waiting on Rakesh Menon and Priya Nair. Due by 24 November 2026, 9:00 am.',
+                'Finance clearance: Put on hold by Chandni Verma on 20 November 2026. Why: The imprest card has not come back. Due by 24 November 2026, 9:00 am.',
+                'Leaver confirms the handover: Sent to Deepak Iyer to answer through a link. Not answered yet. Due by 25 November 2026, 9:00 am.',
             ], $deepaks);
 
         // A leaver's own step whose link never went out is waiting on the leaver, whom Chase offers.
@@ -154,9 +154,9 @@ it('says what an exit waits on: a held clearance with why, and a clearance nobod
         Livewire::actingAs($chandni)->test(ListCases::class)
             ->set('activeTab', ListCases::ExitsByDeadline)
             ->assertTableColumnStateSet('waiting_on', [
-                'HR clearance: Not opened yet. Waiting on Rakesh Menon and Priya Nair.',
-                'Finance clearance: Put on hold by Chandni Verma on 20 November 2026. Why: The imprest card has not come back.',
-                'Leaver confirms the handover: Not opened yet. Waiting on Deepak Iyer.',
+                'HR clearance: Not opened yet. Waiting on Rakesh Menon and Priya Nair. Due by 24 November 2026, 9:00 am.',
+                'Finance clearance: Put on hold by Chandni Verma on 20 November 2026. Why: The imprest card has not come back. Due by 24 November 2026, 9:00 am.',
+                'Leaver confirms the handover: Not opened yet. Waiting on Deepak Iyer. Due by 25 November 2026, 9:00 am.',
             ], $deepaks);
     });
 });

@@ -229,7 +229,7 @@ it('says a step waiting on somebody with no login was sent to them, not picked u
         $step = collect((new CaseHistory)->stepByStep(theSeededExitOf('rakesh')))
             ->firstWhere('sequence', 4);
 
-        expect($step['said'])->toBe('Sent to Rakesh Menon to answer through a link. Not answered yet.');
+        expect($step['said'])->toStartWith('Sent to Rakesh Menon to answer through a link. Not answered yet. Due by ');
 
         Livewire::actingAs($chandni)->test(ViewCase::class, ['record' => theSeededExitOf('rakesh')->getKey()])
             ->assertOk()

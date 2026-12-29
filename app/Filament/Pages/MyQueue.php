@@ -540,7 +540,7 @@ class MyQueue extends Page implements HasTable
         $covering = [];
 
         foreach ($queue as $waiting) {
-            $asResolved = $resolver->resolve($waiting->case, $waiting->step, $waiting->escalationOwed)
+            $asResolved = $resolver->resolve($waiting->case, $waiting->step, $waiting->isWidened())
                 ->first(fn (User $candidate) => (int) $candidate->getKey() === $person);
 
             $away = $asResolved?->relationLoaded('coveringFor') === true

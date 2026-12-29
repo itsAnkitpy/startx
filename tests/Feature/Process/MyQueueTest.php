@@ -659,9 +659,8 @@ it('reads the ones past their deadline first, most overdue at the top', function
         expect($shown[0])->toBe($deepaksExit->getKey().':2')
             ->and($shown[1])->toBe($anjalisExit->getKey().':2');
 
-        // And the two hiring approvals, which run no clock at all because a hiring request
-        // is about nobody and there is no office calendar to count one against, sit at the
-        // back rather than in front of a breach on a missing date.
+        // And the two hiring approvals, which count on the office of whoever raised them and
+        // are not late yet, sit at the back rather than in front of a breach.
         expect(
             collect($shown)->skip(2)
                 ->map(fn (string $card): int => (int) explode(':', $card)[0])

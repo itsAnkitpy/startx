@@ -96,6 +96,12 @@ class ProcessStepFactory extends Factory
         return $this->state(['sla_hours' => $hours]);
     }
 
+    /** Due so many working days before or after the joining day or the last working day. */
+    public function dueAgainstTheDay(int $days, string $from = ProcessStep::BeforeTheDay): static
+    {
+        return $this->state(['sla_hours' => $days * 24, 'sla_from' => $from]);
+    }
+
     /**
      * Fractions of this step's own target at which whoever holds it gets a nudge,
      * replacing the usual half and three-quarters.

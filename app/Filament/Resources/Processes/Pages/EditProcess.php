@@ -242,37 +242,46 @@ class EditProcess extends EditRecord
     /**
      * The time limit, when they are chased, and who else gets a late step.
      *
-     * None of it on a hiring request: it is about nobody, so there is no office whose working
-     * days to count, and a limit typed here would never run.
-     *
      * @return list<Component>
      */
     private function howLongTheyHave(): array
     {
-        $aboutNobody = $this->process()->subject_kind === 'none';
-        $hasNoLimit = fn (Get $get): bool => $aboutNobody || blank($get('limit'));
+        $day = match ($this->process()->subject_kind) {
+            'employee' => 'the last working day',
+            'candidate' => 'the joining day',
+            default => null,
+        };
+        $hasNoLimit = fn (Get $get): bool => blank($get('limit'));
         $staysWithThem = fn (Get $get): bool => $hasNoLimit($get) || $get('kind') === 'external';
+        $againstADay = fn (Get $get): bool => in_array($get('limit_in'), [ProcessStep::BeforeTheDay, ProcessStep::AfterTheDay], true);
 
         return [
-            $this->said('limit', 'Time limit')->visible($aboutNobody),
-
             TextInput::make('limit')
                 ->label('Time limit')
                 ->placeholder('None')
                 ->integer()
-                ->minValue(1)
+                ->minValue(fn (Get $get): int => $againstADay($get) ? 0 : 1)
                 ->maxValue(fn (Get $get): int => $get('limit_in') === 'hours' ? 365 * 24 : 365)
+                ->helperText($day === null ? 'Counted on the working days of the office of whoever raises it. With no office on record for them, there is no limit.' : null)
                 ->live(onBlur: true)
                 // Its own row, whether or not a role or a person is asked for above it.
-                ->columnStart(1)
-                ->hidden($aboutNobody),
+                ->columnStart(1),
 
             Select::make('limit_in')
                 ->label('Counted in')
-                ->options(['days' => 'Working days', 'hours' => 'Hours, on working days only'])
+                ->options([
+                    'days' => 'Working days from when it opens',
+                    'hours' => 'Hours from when it opens, on working days only',
+                    ...$day === null ? [] : [
+                        ProcessStep::BeforeTheDay => "Working days before {$day}",
+                        ProcessStep::AfterTheDay => "Working days after {$day}",
+                    ],
+                ])
+                ->helperText(fn (Get $get): ?string => $againstADay($get) ? '0 is the day itself. If the step opens after that day, it is late at once.' : null)
                 ->default('days')
                 ->selectablePlaceholder(false)
                 ->required()
+                ->live()
                 ->hidden($hasNoLimit),
 
             CheckboxList::make('chased')

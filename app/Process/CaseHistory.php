@@ -147,16 +147,20 @@ class CaseHistory
                         'sequence' => $step->sequence,
                         'name' => $step->name,
                         'said' => $this->whatWasDone($case, $row, $step)
-                            .($backWithThem ? ' Waiting on somebody to answer it again.' : ''),
+                            .($backWithThem ? ' Waiting on somebody to answer it again.' : '')
+                            .$this->whenItIsDue($case, $step),
                         'tone' => $row->acted_at === null || $backWithThem ? 'waiting' : 'done',
                         'earlier' => $this->earlierPassesAt($case, $step, $row->acted_at !== null),
                     ];
                 }
 
+                $why = $this->whyThereIsNoRow($case, $step, $open, $reached, $running, $stopped);
+
                 return [
                     'sequence' => $step->sequence,
                     'name' => $step->name,
-                    ...$this->whyThereIsNoRow($case, $step, $open, $reached, $running, $stopped),
+                    'said' => $why['said'].$this->whenItIsDue($case, $step),
+                    'tone' => $why['tone'],
                     'earlier' => $this->earlierPassesAt($case, $step, false),
                 ];
             })
@@ -197,8 +201,8 @@ class CaseHistory
 
                 return $waiting->step->name.': '.match (true) {
                     ! $nobodyOpenedIt => $said[$waiting->step->sequence],
-                    $names->isEmpty() => 'Not opened yet.',
-                    default => 'Not opened yet. Waiting on '.$names->join(', ', ' and ').'.',
+                    $names->isEmpty() => 'Not opened yet.'.$this->whenItIsDue($case, $waiting->step),
+                    default => 'Not opened yet. Waiting on '.$names->join(', ', ' and ').'.'.$this->whenItIsDue($case, $waiting->step),
                 };
             })
             ->values()
@@ -434,6 +438,18 @@ class CaseHistory
             })
             ->values()
             ->all();
+    }
+
+    /**
+     * When a step waiting right now is due, as a sentence to end its line with, or nothing. Its
+     * own time limit, which is not the case's legal deadline.
+     */
+    private function whenItIsDue(ProcessCase $case, ProcessStep $step): string
+    {
+        $waiting = $this->waitingNow($case)->first(fn (AvailableStep $waiting): bool => $waiting->step->is($step));
+
+        return $waiting?->dueAt === null ? '' : ($waiting->escalationOwed ? ' It was due by ' : ' Due by ')
+            .$waiting->dueAt->setTimezone(FilamentTimezone::get())->format('j F Y, g:i a').'.';
     }
 
     /** @return list<int> */

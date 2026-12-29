@@ -368,7 +368,7 @@ class ViewCase extends ViewRecord
             ->color('gray')
             ->visible(fn (): bool => $this->mayBeChangedHere())
             ->modalHeading(fn (): string => 'Change '.$this->leaver()?->name.'\'s last working day')
-            ->modalDescription('Both legal deadlines are worked out again from what you choose here. If the date changes, everybody working on the exit and the person leaving are emailed the new date. If how their employment ends changes, steps that only open for some ways of leaving can open or be skipped.')
+            ->modalDescription('Both legal deadlines are worked out again from what you choose here. A time limit counted from the last working day moves with it. If the date changes, everybody working on the exit and the person leaving are emailed the new date. If how their employment ends changes, steps that only open for some ways of leaving can open or be skipped.')
             ->modalSubmitActionLabel('Save the change')
             ->fillForm(fn (): array => [
                 'last_working_day' => $this->theCase()->statutory_from?->toDateString(),

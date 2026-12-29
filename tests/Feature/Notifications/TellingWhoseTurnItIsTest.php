@@ -172,16 +172,15 @@ it('tells the next group its turn once when the last two steps before it close i
     });
 });
 
-it('tells somebody covering whose work it is, and gives a due date only where a step has one', function () {
+it('tells somebody covering whose work it is, and when it is due, on a hiring request as on an exit', function () {
     TenantContext::run($this->meridian, function () {
-        // Rakesh is away and Priya holds his hiring approvals. A hiring request is about
-        // nobody, so there is no date to give. Anjali raised and answered the first step
-        // herself, so she is told nothing about it.
+        // Rakesh is away and Priya holds his hiring approvals. A hiring request goes by the
+        // working days of Anjali's office, who raised it. She answered the first step herself,
+        // so she is told nothing about it.
         $request = turnHiringRequestCosting(900000);
 
         expect(turnBodyTo('priya@meridian.test'))
-            ->toContain("is now waiting on you, on Rakesh Menon's behalf while you are covering for them.")
-            ->not->toContain('due by');
+            ->toContain("is now waiting on you, on Rakesh Menon's behalf while you are covering for them. It is due by 18 November 2026, 9:00 am.");
         expect(turnMailThatLeft())->toBe(['priya@meridian.test — Line-of-business approval is waiting on you — #'.$request->number]);
 
         // Deepak's exit does have a clock: finance's two working days start the moment his

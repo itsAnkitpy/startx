@@ -127,7 +127,7 @@ it('writes a fresh link into WhatsApp, sends nothing, and the history says who o
                 'phone' => '+919810000001',
             ])
             ->and(collect((new CaseHistory)->stepByStep(ashasOnboarding()->fresh()))->firstWhere('sequence', 2)['said'])
-            ->toBe('Anjali Rao opened WhatsApp to send it to Asha Verma at +919810000001. Not answered yet.')
+            ->toStartWith('Anjali Rao opened WhatsApp to send it to Asha Verma at +919810000001. Not answered yet. Due by ')
             ->and(NotificationDelivery::query()->where('case_id', ashasOnboarding()->getKey())->exists())->toBeFalse();
 
         // Pressed again, as when the first message was never sent: the first link stops opening.

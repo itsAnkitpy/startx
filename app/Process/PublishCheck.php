@@ -306,6 +306,7 @@ final readonly class PublishCheck
     {
         $problems = array_merge(
             $this->problemsWithWhoItBelongsTo($step),
+            $this->problemsWithWhatItsLimitCountsFrom($step),
             $this->problemsWithItsChasing($step),
             $this->problemsWithWhereItEscalates($step),
             $this->problemsWithWhatItAsks($step),
@@ -815,6 +816,31 @@ final readonly class PublishCheck
         }
 
         return [];
+    }
+
+    /**
+     * A time limit set against a day a request does not have, so it would never run out. Only a
+     * file can write one: the screen does not offer it. And one that runs out before the day
+     * StartX first lets anybody answer the step ({@see ProcessStep::waitsForTheDay()}), so it
+     * would be late every time.
+     *
+     * Only asked of a draft, for the reason {@see self::problemsWithWhatCannotBeLeftOut()} gives.
+     *
+     * @return list<string>
+     */
+    private function problemsWithWhatItsLimitCountsFrom(ProcessStep $step): array
+    {
+        $about = $this->template->subject_kind;
+
+        return match (true) {
+            $this->template->status !== ProcessTemplate::Draft || $step->sla_from === ProcessStep::FromOpening => [],
+            $about === 'none' => [$this->at($step).' counts its time limit from a joining day or a last working day, and a request has neither. Count it from when the step opens.'],
+            $step->sla_from === ProcessStep::BeforeTheDay && $step->sla_hours > 0 && $step->waitsForTheDay($about) => [
+                $this->at($step).' is due before '.($about === 'candidate' ? 'the joining day' : 'the last working day')
+                    .', and nobody can answer it until that day, so it would be late every time. Make it due on the day or after it.',
+            ],
+            default => [],
+        };
     }
 
     /**

@@ -42,7 +42,7 @@ final class FlatFile
      */
     public const Columns = [
         'sequence', 'group', 'step_name', 'assignee', 'form_key', 'outcomes',
-        'sla_hours', 'nudge_at', 'escalate_to', 'open_when', 'participant', 'notify',
+        'sla_hours', 'sla_from', 'nudge_at', 'escalate_to', 'open_when', 'participant', 'notify',
     ];
 
     private const Required = ['sequence', 'group', 'step_name', 'assignee'];
@@ -235,7 +235,7 @@ final class FlatFile
             'participant_kind' => $this->participant($at('participant')),
             'assignee_rule' => $this->assignee($at('assignee')),
             'allowed_outcomes' => $this->outcomes($at('outcomes')),
-            'sla_hours' => $at('sla_hours') === '' ? null : $this->countingNumber($at('sla_hours'), 'sla_hours'),
+            ...$this->limit($at('sla_hours'), $at('sla_from')),
             'reminder_rule' => $this->nudges($at('nudge_at')),
 
             // Who a late step widens to, written exactly as `assignee` is, because it is
@@ -475,6 +475,31 @@ final class FlatFile
         return ['nudge_at' => array_values(array_map(floatval(...), $fractions))];
     }
 
+    /**
+     * How long a step has, and what that counts from. Left out, as in every file written before
+     * module 12 step 5, it counts from when the step opens.
+     *
+     * @return array{sla_hours: int|null, sla_from: string}
+     */
+    private function limit(string $hours, string $from): array
+    {
+        if (in_array($from, ['', ProcessStep::FromOpening], true)) {
+            return ['sla_hours' => $hours === '' ? null : $this->countingNumber($hours, 'sla_hours'), 'sla_from' => ProcessStep::FromOpening];
+        }
+
+        if (! in_array($from, [ProcessStep::BeforeTheDay, ProcessStep::AfterTheDay], true)) {
+            throw ProcessRefused::thatRowIsWrong("[{$from}] is not what a time limit counts from. It is opening, before or after.");
+        }
+
+        if (preg_match('/^\d+$/', $hours) !== 1 || (int) $hours % 24 !== 0) {
+            throw ProcessRefused::thatRowIsWrong(
+                "[sla_hours] is [{$hours}], and before or after a day it has to be whole working days of 24 hours each. 0 is the day itself."
+            );
+        }
+
+        return ['sla_hours' => (int) $hours, 'sla_from' => $from];
+    }
+
     private function participant(string $written): string
     {
         if ($written === '') {
@@ -533,6 +558,7 @@ final class FlatFile
             'form_key' => $step->form?->key ?? '',
             'outcomes' => implode(',', $step->allowed_outcomes ?? []),
             'sla_hours' => $step->sla_hours === null ? '' : (string) $step->sla_hours,
+            'sla_from' => $step->sla_from,
             'nudge_at' => implode(',', array_map($this->writtenValue(...), $step->reminder_rule['nudge_at'] ?? [])),
             'escalate_to' => $step->escalate_to === null ? '' : $this->writtenAssignee($step->escalate_to),
             'open_when' => $set === null ? '' : $this->writtenConditionSet($set),

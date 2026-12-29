@@ -329,7 +329,7 @@ it('raises the exit of somebody with no personal email, and their own step waits
 
         // Emptied in the box, so off his record: links no longer go to an address HR called dead.
         expect(whoMayHire('deepak')->personal_email)->toBeNull()
-            ->and($said())->toBe('Waiting to be filled in with Deepak Iyer, who has no personal email.')
+            ->and($said())->toStartWith('Waiting to be filled in with Deepak Iyer, who has no personal email. Due by ')
             ->and(NotificationDelivery::query()->where('case_id', $exit->getKey())->where('step_sequence', 4)->get()
                 ->map(fn (NotificationDelivery $row): string => $row->template_key.' '.$row->recipient?->first_name)->all())
             ->toBe([TemplateCatalogue::StepAvailableHolder.' Priya']);

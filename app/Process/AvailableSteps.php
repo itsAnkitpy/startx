@@ -10,6 +10,7 @@ use App\Models\ProcessCase;
 use App\Models\ProcessStep;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use DateTimeZone;
 use Illuminate\Database\Eloquent\Collection as CaseCollection;
 use Illuminate\Support\Collection;
 
@@ -97,7 +98,7 @@ final class AvailableSteps
 
                 // Past its own target the step widens to whoever it escalates to, and
                 // widening is all it does — the people it already belonged to keep it.
-                return $resolver->resolve($available->case, $available->step, $available->escalationOwed)
+                return $resolver->resolve($available->case, $available->step, $available->isWidened())
                     ->contains(fn (User $candidate) => (int) $candidate->getKey() === (int) $person->getKey());
             })
             ->values();
@@ -124,6 +125,11 @@ final class AvailableSteps
             // An onboarding reads its hiring request's answers beneath its own (module 10).
             'hiringRequest.liveSteps',
         ]);
+
+        // A request about nobody counts on the office of whoever raised it, and only a request
+        // pays for reading that.
+        $cases->filter(fn (ProcessCase $case): bool => $case->template->subject_kind === 'none')
+            ->loadMissing('initiatedBy.currentEmployment.office.holidays');
 
         // Only where a step depends on how somebody is leaving can a correction open one, so no
         // other list pays for this read.
@@ -227,7 +233,17 @@ final class AvailableSteps
      * staged reminders have fallen due, and whether the chase is owed above the holder.
      *
      * A step with no target of its own, or a case with no calendar to count one against,
-     * comes back untouched — nothing is due and nothing is ever chased.
+     * comes back untouched — nothing is due and nothing is ever chased. So does a step whose
+     * target is set against a day the case does not have yet.
+     *
+     * **A target set against the joining day or the last working day runs out as that day, or
+     * the working day so many before or after it, ends** on the company's own clock (module 12
+     * step 5). It is the same whenever the step opens, so a send-back gives it no more time, and
+     * a step that opens after it is late at once.
+     *
+     * **Nobody loses time they could not have used.** StartX itself keeps two steps shut until
+     * that day, see {@see ProcessStep::waitsForTheDay()}, so their time starts with it however
+     * early they open: HR is not chased in January for an account it may first create in March.
      *
      * **Nothing here pauses.** A held step is not a passing outcome, so it is still this
      * case's turn and its clock is still running; so is the clock of a step waiting on a
@@ -238,9 +254,13 @@ final class AvailableSteps
      */
     private function withItsClock(AvailableStep $available, ?Office $calendar): AvailableStep
     {
-        $hours = $available->step->sla_hours;
+        $step = $available->step;
+        $hours = $step->sla_hours;
+        $counted = $step->sla_from !== ProcessStep::FromOpening;
+        $waits = $step->waitsForTheDay($available->case->template->subject_kind);
+        $day = $counted || $waits ? $available->case->dayItsLimitsCountFrom() : null;
 
-        if ($calendar === null || $hours === null) {
+        if ($calendar === null || $hours === null || ($counted && $day === null)) {
             return $available;
         }
 
@@ -249,14 +269,28 @@ final class AvailableSteps
         // Indian office's Saturday would start at half past five in the morning and its
         // Monday would not start until then either.
         $since = $available->availableSince->setTimezone($available->case->tenant->timezone);
-        $dueAt = $calendar->addWorkingHours($since, $hours);
+
+        if ($waits && $day !== null) {
+            $since = $since->max(CarbonImmutable::parse($day->toDateString(), $since->timezone));
+        }
+
+        if (! $counted) {
+            $dueAt = $calendar->addWorkingHours($since, $hours);
+        } else {
+            $dueAt = $this->endOfTheDayItIsDue($step, $calendar, $day, $since->timezone);
+            // No reminders for a day more than two years off, only the late email. ponytail: the
+            // calendar walks a day at a time, so a year typed wrong, 2927 for 2027, would hold up
+            // every queue in the company. Count in whole weeks if a client ever plans that far.
+            $hours = $dueAt->lessThan($since->addYears(2)) ? $calendar->workingHoursBetween($since, $dueAt) : 0;
+        }
+
         $now = CarbonImmutable::now();
 
-        [$nudgesOwed, $lastNudgeDueAt] = $this->nudgesOwedBy($available->step, $calendar, $since, $hours, $now, $dueAt);
+        [$nudgesOwed, $lastNudgeDueAt] = $this->nudgesOwedBy($step, $calendar, $since, $hours, $now, $dueAt);
 
         return new AvailableStep(
             case: $available->case,
-            step: $available->step,
+            step: $step,
             availableSince: $available->availableSince,
             attempt: $available->attempt,
             dueAt: $dueAt,
@@ -264,6 +298,20 @@ final class AvailableSteps
             escalationOwed: $now->greaterThanOrEqualTo($dueAt),
             lastNudgeDueAt: $lastNudgeDueAt,
         );
+    }
+
+    /** The last moment of the day a target set against another day runs out. None is that day itself. */
+    private function endOfTheDayItIsDue(ProcessStep $step, Office $calendar, CarbonImmutable $day, DateTimeZone $clock): CarbonImmutable
+    {
+        $days = intdiv($step->sla_hours, 24);
+
+        $due = match (true) {
+            $days === 0 => $day,
+            $step->sla_from === ProcessStep::BeforeTheDay => $calendar->subtractWorkingDays($day, $days),
+            default => $calendar->addWorkingDays($day, $days),
+        };
+
+        return CarbonImmutable::parse($due->toDateString(), $clock)->endOfDay();
     }
 
     /**
@@ -288,13 +336,16 @@ final class AvailableSteps
      * repeating. Beside it comes the moment the most recent stage fell due, so that log
      * can be asked whether anything has gone since.
      *
+     * None where there was no working time to be part of the way through: a step that opened
+     * after its day, or inside the weekend its day ends. None for a day years off either.
+     *
      * @return array{int, CarbonImmutable|null}
      */
     private function nudgesOwedBy(
         ProcessStep $step,
         Office $calendar,
         CarbonImmutable $since,
-        int $hours,
+        int|float $hours,
         CarbonImmutable $now,
         CarbonImmutable $dueAt,
     ): array {
@@ -303,7 +354,7 @@ final class AvailableSteps
             ->sort()
             ->values();
 
-        if ($fractions->isEmpty()) {
+        if ($fractions->isEmpty() || $hours <= 0) {
             return [0, null];
         }
 

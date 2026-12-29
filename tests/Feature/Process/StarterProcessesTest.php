@@ -589,8 +589,8 @@ it('says a condition, a hold and the people of a step the way HR would', functio
         expect($director['who'])->toBe('"Director" for the department chosen in "Which part of the company"')
             ->and($director['opens'])->toBe('When every step before it is done, and only if "Annual pay offered" is more than ₹15,00,000 '
                 .'("Salary above which a hire needs the director" in Settings), or "In this year\'s budget?" is no. Otherwise it is skipped.')
-            // A request has no office, so nothing ever counts its limit.
-            ->and($director['limit'])->toBe('2 working days, but not counted: a request has no office whose working days to count, so it is never late and nobody is reminded.');
+            // A request is about nobody, so it goes by the office of whoever raised it.
+            ->and($director['limit'])->toBe('2 working days at the office of whoever raised it, chased 50% and 75% of the way through. No limit if they have no office.');
 
         // Its own form never asks for the department: the hiring request it came from did.
         expect((new ProcessInWords(starter('onboarding')))->steps()[3]['who'])

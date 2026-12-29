@@ -129,7 +129,7 @@ class MeridianSeeder extends Seeder
             'body' => <<<'TEXT'
                 {{ person.name }},
 
-                {{ step.name }} on {{ case.number }} is still open{{ step.on_behalf_of }} and is due by {{ step.due_at }}. Meridian is on the hook for a legal deadline behind it.
+                {{ step.name }} on {{ case.number }} is still open{{ step.on_behalf_of }} and is due by {{ step.due_at }}.
 
                 Please clear it today: {{ case.link }}
 
@@ -873,11 +873,11 @@ class MeridianSeeder extends Seeder
 
         ProcessStep::factory()->of($onboarding)->at(9, 9)->named('IT gets ready')
             ->asking($this->readyForm('it_ready', 'What IT has ready'))
-            ->heldByTheRoleAnywhere('it_head')->offering('approved')->dueIn(48)->escalatingTo($lateItGoesTo)->create();
+            ->heldByTheRoleAnywhere('it_head')->offering('approved')->dueAgainstTheDay(2)->escalatingTo($lateItGoesTo)->create();
 
         ProcessStep::factory()->of($onboarding)->at(10, 9)->named('Admin gets ready')
             ->asking($this->readyForm('admin_ready', 'What Admin has ready'))
-            ->heldByTheRoleAnywhere('admin_head')->offering('approved')->dueIn(48)->escalatingTo($lateItGoesTo)->create();
+            ->heldByTheRoleAnywhere('admin_head')->offering('approved')->dueAgainstTheDay(2)->escalatingTo($lateItGoesTo)->create();
 
         ProcessStep::factory()->of($onboarding)->at(11, 10)->named('Create the employee')
             ->asking($this->newEmployeeForm())

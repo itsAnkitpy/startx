@@ -309,13 +309,15 @@ class TemplateCatalogue
                 'bypasses_digest' => false,
                 'tokens' => [
                     'person.name', 'case.number', 'case.what_it_is_about', 'case.link',
-                    'case.last_working_day_was', 'case.last_working_day', 'case.deadline', 'case.changed_by', 'case.reason',
+                    'case.last_working_day_was', 'case.last_working_day', 'case.deadline', 'case.steps_due', 'case.changed_by', 'case.reason',
                 ],
+                // `case.steps_due` is whole sentences or nothing: only a step whose time limit
+                // is set against the last working day has moved with it (module 12 step 5).
                 'subject' => '{{ case.number }} — last working day is now {{ case.last_working_day }}',
                 'body' => <<<'TEXT'
                     {{ person.name }},
 
-                    {{ case.changed_by }} has changed the last working day on {{ case.number }}, {{ case.what_it_is_about }}, from {{ case.last_working_day_was }} to {{ case.last_working_day }}. Everything owed to them is now due by {{ case.deadline }}.
+                    {{ case.changed_by }} has changed the last working day on {{ case.number }}, {{ case.what_it_is_about }}, from {{ case.last_working_day_was }} to {{ case.last_working_day }}. Everything owed to them is now due by {{ case.deadline }}.{{ case.steps_due }}
 
                     The reason given was: {{ case.reason }}
 
@@ -418,9 +420,9 @@ class TemplateCatalogue
                 'goes_to' => 'Whoever the step is waiting on',
                 'sent_when' => 'Everything blocking the step is finished',
                 'bypasses_digest' => false,
-                // `step.due_by` is the whole sentence or nothing: a hiring request is about
-                // nobody, so its steps have no due date and "It is due by ." is what a bare
-                // date would have left. `step.due_at` stays for anybody who wrote their own.
+                // `step.due_by` is the whole sentence or nothing: a step may have no time limit,
+                // and "It is due by ." is what a bare date would have left. `step.due_at` stays
+                // for anybody who wrote their own.
                 // `step.came_back` is a whole sentence or nothing as well: who sent it back,
                 // or declined the document it issued, and why, as the queue card says it
                 // (module 10 step 3).
@@ -464,8 +466,8 @@ class TemplateCatalogue
                 'goes_to' => 'Whoever is holding the work today, including anybody covering',
                 'sent_when' => 'A person presses the chase button on the case',
                 'bypasses_digest' => true,
-                // No due date, because a hiring request is about nobody and its steps have
-                // none — the sentence would have read "It is due by ." on Anjali's chase.
+                // No due date, because a step may have none — the sentence would have read
+                // "It is due by ." on Anjali's chase.
                 'tokens' => [
                     'person.name', 'case.number', 'case.what_it_is_about', 'case.link',
                     'step.name', 'step.on_behalf_of', 'chased_by.name',

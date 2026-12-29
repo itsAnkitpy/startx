@@ -80,6 +80,7 @@ final class DraftSteps
             [$opens, $opensIf] = ConditionBoxes::open($step->open_conditions, $types, true);
             $hours = $step->sla_hours;
             $inDays = $hours === null || $hours % 24 === 0;
+            $fromOpening = $step->sla_from === ProcessStep::FromOpening;
 
             $rows[] = [
                 'id' => $step->getKey(),
@@ -91,7 +92,7 @@ final class DraftSteps
                 'besides' => array_values(array_diff((array) $step->allowed_outcomes, ['approved'])),
                 // The clock counts a working day as twenty-four hours.
                 'limit' => $hours === null ? null : ($inDays ? intdiv($hours, 24) : $hours),
-                'limit_in' => $inDays ? 'days' : 'hours',
+                'limit_in' => $fromOpening ? ($inDays ? 'days' : 'hours') : $step->sla_from,
                 'chased' => $this->percentages($step),
                 ...$this->whoIsIn('late_', (array) $step->escalate_to),
                 'questions' => array_map($this->questionRow(...), $step->form?->fields->all() ?? []),
@@ -501,11 +502,7 @@ final class DraftSteps
             ));
         }
 
-        // A request about nobody has no working days to count, so its limits are not offered
-        // on the screen and stay as they are.
-        if ($this->draft->subject_kind !== 'none') {
-            $this->timeIt($step, $stored, $row);
-        }
+        $this->timeIt($step, $stored, $row);
 
         if (isset($row['questions'])) {
             $this->ask($step, $stored, $row['questions']);
@@ -653,9 +650,11 @@ final class DraftSteps
     /** @param  array<string, mixed>  $row */
     private function timeIt(ProcessStep $step, ?ProcessStep $stored, array $row): void
     {
-        $step->sla_hours = filled($row['limit'] ?? null)
-            ? (int) $row['limit'] * (($row['limit_in'] ?? 'days') === 'hours' ? 1 : 24)
-            : null;
+        $in = $row['limit_in'] ?? 'days';
+
+        $step->sla_hours = filled($row['limit'] ?? null) ? (int) $row['limit'] * ($in === 'hours' ? 1 : 24) : null;
+        // Not sent with an empty limit, whose "Counted in" box is hidden.
+        $step->sla_from = in_array($in, [ProcessStep::BeforeTheDay, ProcessStep::AfterTheDay], true) ? $in : ProcessStep::FromOpening;
 
         $chased = array_map(intval(...), array_values((array) ($row['chased'] ?? [])));
         $asStored = array_map(intval(...), $this->percentages($stored));

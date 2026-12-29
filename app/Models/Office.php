@@ -95,6 +95,21 @@ class Office extends Model
      */
     public function addWorkingDays(DateTimeInterface $from, int $days): CarbonImmutable
     {
+        return $this->walkWorkingDays($from, $days, 1);
+    }
+
+    /**
+     * The same count backwards: two working days before a Monday is the Thursday.
+     *
+     * @throws InvalidArgumentException when fewer than one working day is asked for
+     */
+    public function subtractWorkingDays(DateTimeInterface $from, int $days): CarbonImmutable
+    {
+        return $this->walkWorkingDays($from, $days, -1);
+    }
+
+    private function walkWorkingDays(DateTimeInterface $from, int $days, int $step): CarbonImmutable
+    {
         if ($days < 1) {
             throw new InvalidArgumentException(
                 "A deadline must be at least one working day away, and [{$days}] was asked for."
@@ -106,7 +121,7 @@ class Office extends Model
         $remaining = $days;
 
         while ($remaining > 0) {
-            $date = $date->addDay();
+            $date = $date->addDays($step);
 
             if ($this->isWorkingDate($date, $closed)) {
                 $remaining--;
@@ -168,6 +183,30 @@ class Office extends Model
 
             $at = $nextMidnight;
         }
+    }
+
+    /**
+     * How many of this office's working hours lie between two moments, counted as
+     * {@see self::addWorkingHours()} counts them. None where the second is not after the first.
+     */
+    public function workingHoursBetween(DateTimeInterface $from, DateTimeInterface $to): float
+    {
+        $closed = $this->closedDates();
+        $at = CarbonImmutable::instance($from);
+        $end = CarbonImmutable::instance($to);
+        $seconds = 0;
+
+        while ($at->lessThan($end)) {
+            $until = $at->startOfDay()->addDay()->min($end);
+
+            if ($this->isWorkingDate($at, $closed)) {
+                $seconds += $until->getTimestamp() - $at->getTimestamp();
+            }
+
+            $at = $until;
+        }
+
+        return $seconds / 3600;
     }
 
     /**

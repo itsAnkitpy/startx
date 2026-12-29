@@ -6,6 +6,7 @@ use App\Models\FormDefinition;
 use App\Models\FormField;
 use App\Models\IssuedDocument;
 use App\Models\ProcessCase;
+use App\Models\ProcessStep;
 use App\Models\ProcessTemplate;
 use App\Models\SettlementLine;
 
@@ -244,7 +245,9 @@ class StarterProcesses
             self::step($onboarding, $sequence, 9, "{$name} gets ready", [
                 'assignee_rule' => self::anywhere($role),
                 'allowed_outcomes' => ['approved'],
+                // Two working days before they join, however early the appointment letter went.
                 'sla_hours' => 48,
+                'sla_from' => ProcessStep::BeforeTheDay,
             ], FormDefinition::nextVersion("{$role}_ready", "What {$name} has ready", [
                 self::question("{$role}_equipment", 'Equipment for them', FormField::Equipment),
                 self::remarks("{$role}_ready_notes", 'What is ready for them'),

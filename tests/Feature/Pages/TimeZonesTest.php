@@ -141,7 +141,7 @@ it('dates a send-back and a handover on the reader company clock', function () {
 
         Livewire::actingAs($chandni)->test(ViewCase::class, ['record' => $sentBack->getKey()])
             ->assertSee('Sent back by Rakesh Menon on 2 December 2026')
-            ->assertDontSee('1 December 2026');
+            ->assertDontSee('on 1 December 2026');
 
         Livewire::actingAs($chandni)->test(ViewCase::class, ['record' => $handedOn->getKey()])
             ->assertSee('Moved from Rakesh Menon to Priya Nair on 2 December 2026');

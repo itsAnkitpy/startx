@@ -21,8 +21,9 @@ use Carbon\CarbonImmutable;
  * has started.
  *
  * The rest is the step's own service clock and what is owed on it. All of it is worked
- * out from `availableSince` and the calendar of the office the case's subject worked in,
- * and none of it is stored anywhere:
+ * out from `availableSince`, the calendar {@see ProcessCase::calendar()} names, and for a
+ * target set against the joining day or the last working day, that day as it stands now
+ * (module 12 step 5). None of it is stored anywhere:
  *
  * - `dueAt` — when this step's own target runs out, or null where the step has no
  *   target and nothing is ever chased. It is not the case's statutory deadline, which is
@@ -76,6 +77,17 @@ final readonly class AvailableStep
     {
         return $this->attempt?->assignee_id !== null
             && in_array($this->attempt->outcome, [null, 'held'], true);
+    }
+
+    /**
+     * Whether it belongs to whoever it goes to when it is late, besides the people it always
+     * did: once it is late, and while somebody who picked it up late has it. A day moved later
+     * makes a late step not late, and they would lose it while it kept everybody else out.
+     */
+    public function isWidened(): bool
+    {
+        return $this->escalationOwed
+            || ($this->isPickedUp() && collect($this->attempt->candidates_at_claim)->contains('late', true));
     }
 
     /** Whether it is on hold, by whoever has it or left by somebody whose work has been handed on. */

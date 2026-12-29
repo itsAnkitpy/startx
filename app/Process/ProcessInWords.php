@@ -180,21 +180,28 @@ final class ProcessInWords
             ? $this->counted(intdiv($step->sla_hours, 24), 'working day')
             : $this->counted($step->sla_hours, 'hour').' of working days';
 
-        // The clock counts an office's working days, and a request about nobody has no office
-        // ({@see ProcessCase::calendar()}), so its limit is kept and never runs.
-        if (! in_array($this->process->subject_kind, ['employee', 'candidate'], true)) {
-            return $said.', but not counted: a request has no office whose working days to count, so it is never late and nobody is reminded.';
+        $counted = $step->sla_from !== ProcessStep::FromOpening;
+        $onARequest = $this->process->subject_kind === 'none';
+
+        if ($counted) {
+            $day = $this->process->subject_kind === 'candidate' ? 'the joining day' : 'the last working day';
+            $said = $step->sla_hours === 0 ? "On {$day}" : "{$said} {$step->sla_from} {$day}";
+        }
+
+        // The working days counted are those {@see ProcessCase::calendar()} names.
+        if ($onARequest) {
+            $said .= ' at the office of whoever raised it';
         }
 
         $chased = (array) ($step->reminder_rule['nudge_at'] ?? AvailableSteps::NudgeAt);
 
         if ($chased !== []) {
-            $said .= ', chased '.collect($chased)->map(fn (mixed $part): string => round((float) $part * 100).'%')->join(', ', ' and ').' of the way through';
+            $said .= ', chased '.collect($chased)->map(fn (mixed $part): string => round((float) $part * 100).'%')->join(', ', ' and ').' of the way '.($counted ? 'there' : 'through');
         }
 
-        return ($step->escalate_to ?? []) === []
-            ? $said.'.'
-            : $said.'. When it is late, '.$this->who((array) $step->escalate_to).' can do it too.';
+        return $said.'.'
+            .(($step->escalate_to ?? []) === [] ? '' : ' When it is late, '.$this->who((array) $step->escalate_to).' can do it too.')
+            .($onARequest ? ' No limit if they have no office.' : '');
     }
 
     private function counted(int $count, string $what): string

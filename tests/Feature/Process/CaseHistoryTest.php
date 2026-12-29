@@ -119,7 +119,7 @@ it('says a step is waiting on somebody as soon as it becomes their turn', functi
 
         $said = collect((new CaseHistory)->stepByStep($request))->pluck('said', 'sequence');
 
-        expect($said[2])->toBe('Waiting on somebody to answer it.')
+        expect($said[2])->toStartWith('Waiting on somebody to answer it. Due by ')
             // And the step behind that one really has not come round.
             ->and($said[3])->toBe('Not yet. It opens when the steps in front of it are done.');
     });

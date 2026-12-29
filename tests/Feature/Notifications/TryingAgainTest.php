@@ -56,6 +56,12 @@ function retryColleague(string $first): User
     return User::query()->where('work_email', $first.'@meridian.test')->sole();
 }
 
+/** Priya covers Anjali's hiring approvals too, and these are about one message to her: with nobody's office to count on, those have no limit. */
+function retryHiringRequestsRunNoClock(): void
+{
+    ProcessCase::query()->whereRelation('template', 'key', 'hiring_request')->update(['initiated_by' => null]);
+}
+
 function retryExitOf(string $first): ProcessCase
 {
     return ProcessCase::query()
@@ -141,6 +147,7 @@ function retryRemindersTo(User $person, ProcessCase $case): NotificationDelivery
 
 it('tries a refused message again after five minutes, thirty minutes and two hours, then tells whoever raised the case, once', function () {
     TenantContext::run($this->meridian, function () {
+        retryHiringRequestsRunNoClock();
         $chandni = retryColleague('chandni');
         $deepaks = retryExitOf('deepak');
 
@@ -191,6 +198,7 @@ it('tries a refused message again after five minutes, thirty minutes and two hou
 
 it('sends a refused message on a later try and bothers nobody when the outage is short', function () {
     TenantContext::run($this->meridian, function () {
+        retryHiringRequestsRunNoClock();
         $deepaks = retryExitOf('deepak');
 
         retryRefusing('priya@meridian.test');
@@ -212,6 +220,7 @@ it('sends a refused message on a later try and bothers nobody when the outage is
 
 it('tries a refused message again at the address the person has now, once somebody corrects it', function () {
     TenantContext::run($this->meridian, function () {
+        retryHiringRequestsRunNoClock();
         $priya = retryColleague('priya');
         $deepaks = retryExitOf('deepak');
 

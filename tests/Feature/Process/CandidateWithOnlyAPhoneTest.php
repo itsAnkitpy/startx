@@ -90,7 +90,7 @@ it('starts one with only a phone, sends nothing, and the case says it waits to b
         // Nothing to her, no "not delivered" row, and nothing to Anjali, whose press it was.
         expect(ashasOnboarding()->steps()->where('sequence', 2)->exists())->toBeFalse()
             ->and(sentAboutAsha())->toBe([])
-            ->and(whatAshasStepSays(2))->toBe('Waiting to be filled in with Asha Verma, who has no personal email.');
+            ->and(whatAshasStepSays(2))->toStartWith('Waiting to be filled in with Asha Verma, who has no personal email. Due by ');
     });
 });
 
@@ -107,7 +107,7 @@ it('opens her page at HR desk, sends nothing, and the history names who opened i
 
         expect($first->external_assignee)->toMatchArray(['name' => 'Asha Verma', 'filled_in_by' => 'Anjali Rao'])
             ->and($first->external_assignee)->not->toHaveKey('email')
-            ->and(whatAshasStepSays(2))->toBe('Opened by Anjali Rao to fill in with Asha Verma. Not answered yet.')
+            ->and(whatAshasStepSays(2))->toStartWith('Opened by Anjali Rao to fill in with Asha Verma. Not answered yet. Due by ')
             ->and(sentAboutAsha())->toBe([]);
 
         $opened = CaseEvent::query()->where('case_id', ashasOnboarding()->getKey())->where('type', StepLink::IssuedEvent)->sole();

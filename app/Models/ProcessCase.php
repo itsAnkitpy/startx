@@ -306,7 +306,10 @@ class ProcessCase extends Model
      * its holder's calendar is due one date while nobody has claimed it and another the moment
      * somebody does, so a step's target is the same date whoever is holding it.
      *
-     * Null on a case about nobody, or a candidate with no office picked. Those get no step
+     * A request about nobody counts on the office of whoever raised it, as it is today (Ankit,
+     * 28 December 2026): a request asks for a department, and a department has no office.
+     *
+     * Null where that person, or a candidate, has no office picked. Those get no step
      * targets at all, and inventing a fallback calendar would be answering module 05's question
      * for them.
      */
@@ -316,6 +319,10 @@ class ProcessCase extends Model
 
         if ($record instanceof EmploymentRecord) {
             return $record->office;
+        }
+
+        if ($this->template->subject_kind === 'none') {
+            return $this->initiatedBy?->currentEmployment?->office;
         }
 
         // With its holidays, which the clocks read through the relation for every date they
@@ -501,22 +508,37 @@ class ProcessCase extends Model
         return $this->issuedDocuments()->whereIn('kind', IssuedDocument::kindsAnsweredThroughTheirLink());
     }
 
-    /**
-     * The joining date while it is still ahead on the company's own calendar, when the
-     * onboarding's account step may not be answered yet (module 10 step 4, P8): the latest
-     * answer, so a revised offer's date stands.
-     */
-    public function joiningDateStillAhead(): ?CarbonImmutable
+    /** The day a candidate joins: the latest answer, so a revised offer's date stands. */
+    private function joiningDate(): ?CarbonImmutable
     {
         $joining = $this->answersSoFar()['joining_date'] ?? null;
 
-        if (! is_string($joining) || $joining === '') {
-            return null;
-        }
+        return is_string($joining) && $joining !== '' ? CarbonImmutable::parse($joining) : null;
+    }
 
-        $day = CarbonImmutable::parse($joining);
+    /**
+     * The joining date while it is still ahead on the company's own calendar, when the
+     * onboarding's account step may not be answered yet (module 10 step 4, P8).
+     */
+    public function joiningDateStillAhead(): ?CarbonImmutable
+    {
+        $day = $this->joiningDate();
 
-        return CarbonImmutable::now($this->tenant->timezone)->toDateString() < $day->toDateString() ? $day : null;
+        return $day !== null && CarbonImmutable::now($this->tenant->timezone)->toDateString() < $day->toDateString() ? $day : null;
+    }
+
+    /**
+     * The day a step's time limit may be set against (module 12 step 5): the last working day on
+     * an exit and the joining day on an onboarding, as each stands now, so moving it moves the
+     * limit. Null on a request, and where the day is not known yet.
+     */
+    public function dayItsLimitsCountFrom(): ?CarbonImmutable
+    {
+        return match ($this->template->subject_kind) {
+            'employee' => $this->statutory_from,
+            'candidate' => $this->joiningDate(),
+            default => null,
+        };
     }
 
     /**

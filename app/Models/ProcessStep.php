@@ -24,7 +24,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 #[Fillable([
     'template_id', 'sequence', 'group_no', 'name', 'form_definition_id', 'participant_kind', 'assignee_rule',
-    'open_conditions', 'allowed_outcomes', 'sla_hours', 'reminder_rule', 'escalate_to',
+    'open_conditions', 'allowed_outcomes', 'sla_hours', 'sla_from', 'reminder_rule', 'escalate_to',
     'on_open', 'on_complete',
 ])]
 class ProcessStep extends Model
@@ -52,6 +52,20 @@ class ProcessStep extends Model
      * not here. They are produced by the two ways a hold ends, never chosen from a form.
      */
     public const ChoosableOutcomes = ['approved', 'rejected', 'held', 'sent_back'];
+
+    /**
+     * What a time limit counts from (module 12 step 5): the step opening, or so many working days
+     * before or after the day the case is about, see {@see ProcessCase::dayItsLimitsCountFrom()}.
+     * Against a day, a limit of nothing is that day itself.
+     */
+    public const FromOpening = 'opening';
+
+    public const BeforeTheDay = 'before';
+
+    public const AfterTheDay = 'after';
+
+    /** @var array<string, mixed> */
+    protected $attributes = ['sla_from' => self::FromOpening];
 
     /**
      * @return array<string, string>
@@ -119,6 +133,15 @@ class ProcessStep extends Model
     public function createsThePerson(): bool
     {
         return in_array('person', array_column((array) $this->on_complete, 'create'), true);
+    }
+
+    /**
+     * Whether StartX lets nobody answer this step before the day its case is about: the account
+     * waits for the joining day, and an exit's letters for the last working day.
+     */
+    public function waitsForTheDay(string $about): bool
+    {
+        return $this->createsThePerson() || ($about === 'employee' && $this->issues() !== []);
     }
 
     /**

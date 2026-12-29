@@ -453,11 +453,11 @@ it('asks who does it, and offers a request\'s first step only to people who coul
     });
 });
 
-it('promises no time limit on a hiring request, and leaves the stored one alone', function () {
+it('says whose working days a hiring request is counted on, and leaves the stored limits alone', function () {
     TenantContext::run($this->company, function () {
         $draft = starter('hiring_request');
 
-        editingTheDraft($draft)->assertSee('not counted: a request has no office')->assertDontSee('When it is late, also give it to')->call('save');
+        editingTheDraft($draft)->assertSee('Counted on the working days of the office of whoever raises it.')->assertSee('When it is late, also give it to')->call('save');
 
         expect($draft->steps()->pluck('sla_hours')->all())->toBe([null, 48, 48]);
     });

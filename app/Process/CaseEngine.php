@@ -1113,7 +1113,8 @@ final class CaseEngine
      * the record.
      *
      * A moved date tells everybody holding an open step, the leaver and whoever raised it,
-     * with the new deadline — see {@see self::tellEverybodyOnIt()}. A corrected ending alone
+     * with the new deadline, and with the new day of each open step whose time limit is set
+     * against it — see {@see self::tellEverybodyOnIt()}. A corrected ending alone
      * tells nobody whose work was already open: none of it is due on a different day.
      *
      * **A corrected ending can open steps and skip others** (module 12 step 4), because a step
@@ -1223,7 +1224,12 @@ final class CaseEngine
                     'case.deadline' => $statutoryDueAt->format('j F Y'),
                     'case.changed_by' => $by->name,
                     'case.reason' => $reason,
-                ]);
+                ], fn (User $reader): array => ['case.steps_due' => $wasOpen
+                    ->filter(fn (AvailableStep $step): bool => $step->dueAt !== null
+                        && ($step->step->sla_from !== ProcessStep::FromOpening || $step->step->waitsForTheDay($case->template->subject_kind)))
+                    ->map(fn (AvailableStep $step): string => " \"{$step->step->name}\" is now due by "
+                        .$step->dueAt->setTimezone($reader->timezone ?? $case->tenant->timezone)->format('j F Y, g:i a').'.')
+                    ->join('')]);
             }
 
             if ($endedBy !== $before['employment_ended_by']) {
@@ -1462,8 +1468,9 @@ final class CaseEngine
      *
      * @param  Collection<int, AvailableStep>  $waiting  the steps open when it happened
      * @param  array<string, string>  $values
+     * @param  (Closure(User): array<string, string>)|null  $onTheirClock  what everybody else reads in a time zone of their own
      */
-    private function tellEverybodyOnIt(ProcessCase $case, Collection $waiting, User $by, string $toThem, string $toEverybodyElse, array $values): void
+    private function tellEverybodyOnIt(ProcessCase $case, Collection $waiting, User $by, string $toThem, string $toEverybodyElse, array $values, ?Closure $onTheirClock = null): void
     {
         $subject = $case->subject;
 
@@ -1477,7 +1484,7 @@ final class CaseEngine
             ->push($case->initiatedBy)
             ->filter(fn (?User $person) => $person instanceof User && ! $person->is($by) && ! $person->is($subject))
             ->unique(fn (User $person) => (int) $person->getKey())
-            ->each(fn (User $person) => $this->tell($case, $toEverybodyElse, $person, $values));
+            ->each(fn (User $person) => $this->tell($case, $toEverybodyElse, $person, [...$values, ...($onTheirClock === null ? [] : $onTheirClock($person))]));
     }
 
     /**
@@ -1563,7 +1570,7 @@ final class CaseEngine
             throw ProcessRefused::thatStepBelongsToSomebodyWithNoAccount($available->step->name);
         }
 
-        $theirs = $this->assignees->resolve($available->case, $available->step, $available->escalationOwed);
+        $theirs = $this->assignees->resolve($available->case, $available->step, $available->isWidened());
 
         $isOneOfThem = $theirs->contains(
             fn (User $person) => (int) $person->getKey() === (int) $by->getKey()
@@ -1700,6 +1707,8 @@ final class CaseEngine
                         'id' => (int) $person->getKey(),
                         'name' => $person->name,
                         'covering_for' => $this->whoTheyAreCoveringFor($candidates, $person),
+                        // Read by {@see AvailableStep::isWidened()} once a moved day makes it not late.
+                        'late' => $available->escalationOwed ?: null,
                     ], fn (mixed $value) => $value !== null))
                     ->values()
                     ->all(),
