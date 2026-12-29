@@ -3,11 +3,13 @@
 namespace App\Filament\Resources\Cases\Pages;
 
 use App\Exceptions\ProcessRefused;
+use App\Filament\Pages\MyQueue;
 use App\Filament\Pages\StartOnboarding;
 use App\Filament\Resources\Cases\CaseResource;
 use App\Filament\Resources\Cases\Schemas\WhatHappenedOnIt;
 use App\Models\IntegrationAttempt;
 use App\Models\IssuedDocument;
+use App\Models\NotificationDelivery;
 use App\Models\ProcessCase;
 use App\Models\SettlementLine;
 use App\Models\Succession;
@@ -37,6 +39,8 @@ use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Enums\Width;
 use Filament\Support\Facades\FilamentTimezone;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Arr;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -68,6 +72,39 @@ class ViewCase extends ViewRecord
     ];
 
     protected static string $resource = CaseResource::class;
+
+    /**
+     * Somebody we wrote to about this case who may not open it goes to their queue instead.
+     *
+     * Every email about a case links here, and a step can belong to somebody who holds it and
+     * nothing else: IT, asked for the laptop, got "not found". Settled here rather than in the
+     * emails, so it also holds for one already sent, one a client has reworded, and the daily
+     * summary. Whoever was never written to is still told nothing, not even that it exists.
+     */
+    public function mount(int|string $record): void
+    {
+        try {
+            parent::mount($record);
+        } catch (ModelNotFoundException $keptFromThem) {
+            $weWroteToThem = NotificationDelivery::query()
+                ->where('case_id', $record)
+                ->where('recipient_user_id', auth()->id())
+                ->exists();
+
+            if (! $weWroteToThem) {
+                throw $keptFromThem;
+            }
+
+            Notification::make()
+                ->title('You cannot open that case')
+                ->body('Anything on it that is waiting on you is in this list.')
+                ->info()
+                ->send();
+
+            // At once: Filament asks for the case again after this, and would answer not found.
+            abort(new RedirectResponse(MyQueue::getUrl()));
+        }
+    }
 
     public function getTitle(): string
     {

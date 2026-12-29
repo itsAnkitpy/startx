@@ -23,6 +23,7 @@ use App\Tenancy\TenantContext;
 use Carbon\CarbonImmutable;
 use Database\Seeders\MeridianSeeder;
 use Database\Seeders\VertexSeeder;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 
 /*
@@ -217,6 +218,41 @@ it('shuts a case at its own address to somebody the list kept it from', function
     $this->actingAs($anjali)
         ->get('http://meridian.localhost/admin/cases/'.$somebodyElsesExit->getKey())
         ->assertNotFound();
+});
+
+it('takes somebody we wrote to about a case they may not open to their queue', function () {
+    $linkSentTo = fn (User $person, ProcessCase $case): string => Str::match(
+        '~http\S+/admin/cases/\d+~',
+        $case->messagesSent()->where('recipient_user_id', $person->getKey())->firstOrFail()->body,
+    );
+
+    // Rohit is IT at Meridian: his steps reach him and nothing lets him open a case's page.
+    [$rohit, $chandni, $exit, $yourTurn] = TenantContext::run($this->meridian, function () use ($linkSentTo): array {
+        [$rohit, $chandni] = [whoUsesTheCasesScreen('rohit'), whoUsesTheCasesScreen('chandni')];
+        $rohit->roleAssignments()->create(['role_id' => Role::query()->where('key', 'it_head')->sole()->getKey(), 'org_unit_id' => null]);
+
+        $process = ProcessTemplate::factory()->named('laptop_return', 'Laptop return')->about('employee')->create();
+        ProcessStep::factory()->of($process)->at(1, 1)->named('Collect the laptop')->heldByTheRoleAnywhere('it_head')->offering('approved')->create();
+        $process->publish();
+
+        $exit = (new CaseEngine)->open($process, whoUsesTheCasesScreen('deepak'), $chandni);
+
+        return [$rohit, $chandni, $exit, $linkSentTo($rohit, $exit)];
+    });
+
+    $this->actingAs($rohit)->get($yourTurn)->assertRedirect($this->meridian->addressFor('/admin/my-queue'));
+    $this->followingRedirects()->get($yourTurn)->assertOk()
+        ->assertSee('Collect the laptop')
+        ->assertSee('You cannot open that case');
+
+    // The news that it is off carries the same link, with nothing left waiting on him.
+    $itIsOff = TenantContext::run($this->meridian, function () use ($exit, $chandni, $rohit, $linkSentTo): string {
+        (new CaseEngine)->cancel($exit->fresh(), $chandni, 'Raised by mistake');
+
+        return $linkSentTo($rohit, $exit);
+    });
+
+    $this->actingAs($rohit)->get($itIsOff)->assertRedirect($this->meridian->addressFor('/admin/my-queue'));
 });
 
 it('says a step waiting on somebody with no login was sent to them, not picked up by them', function () {
